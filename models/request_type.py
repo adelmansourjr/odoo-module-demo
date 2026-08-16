@@ -11,6 +11,13 @@ class OperationsRequestType(models.Model):
     code = fields.Char(required=True, index=True)
     active = fields.Boolean(default=True)
     sequence = fields.Integer(default=10)
+    company_id = fields.Many2one(
+        'res.company',
+        required=True,
+        default=lambda self: self.env.company,
+        index=True,
+        ondelete='restrict',
+    )
     category = fields.Selection([
         ('finance', 'Finance'),
         ('it', 'IT'),
@@ -20,6 +27,12 @@ class OperationsRequestType(models.Model):
     ], required=True, default='general')
     description = fields.Html(translate=True)
     guidance = fields.Text(translate=True)
+    owner_id = fields.Many2one(
+        'res.users',
+        string='Request Type Owner',
+        domain=[('share', '=', False)],
+        help='Accountable owner for this request type and its policy configuration.',
+    )
     approval_required = fields.Boolean(default=True)
     prevent_self_approval = fields.Boolean(default=True)
     approver_id = fields.Many2one(
@@ -33,12 +46,29 @@ class OperationsRequestType(models.Model):
         string='Default Fulfillment Owner',
         domain=[('share', '=', False)],
     )
-    fulfillment_team = fields.Char(help='Human-readable team name for the initial fulfillment queue.')
+    fulfillment_team_id = fields.Many2one(
+        'operations.request.team',
+        string='Default Fulfillment Team',
+        check_company=True,
+        ondelete='restrict',
+    )
+    fulfillment_team = fields.Char(
+        string='Legacy Fulfillment Team Label',
+        help='Backward-compatible human-readable label for the initial fulfillment queue.',
+    )
     sla_hours = fields.Integer(
-        string='SLA (hours)',
+        string='Default SLA (hours)',
         default=48,
         required=True,
         help='Target time from submission to completion, measured in hours.',
+    )
+    attachment_required = fields.Boolean(
+        string='Attachment Required',
+        help='Require at least one attachment before a request can be submitted.',
+    )
+    requester_confirmation_required = fields.Boolean(
+        string='Requester Confirmation Required',
+        help='Require the requester to confirm completion before closure.',
     )
     request_count = fields.Integer(compute='_compute_request_count')
 

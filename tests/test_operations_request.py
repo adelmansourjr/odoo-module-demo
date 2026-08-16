@@ -1,4 +1,7 @@
+import base64
+
 from odoo.exceptions import ValidationError
+from odoo.exceptions import UserError
 from odoo.tests.common import TransactionCase, new_test_user
 
 
@@ -9,6 +12,7 @@ class TestOperationsRequest(TransactionCase):
         super().setUpClass()
         cls.Request = cls.env['operations.request']
         cls.RequestType = cls.env['operations.request.type']
+        cls.RequestTeam = cls.env['operations.request.team']
         cls.admin = cls.env.ref('base.user_admin')
         cls.requester = new_test_user(
             cls.env,
@@ -16,10 +20,17 @@ class TestOperationsRequest(TransactionCase):
             name='Operations Test Requester',
             groups='base.group_user',
         )
+        cls.team = cls.RequestTeam.create({
+            'name': 'Operations Test Fulfillment',
+            'code': 'TEST_OPERATIONS',
+            'manager_id': cls.admin.id,
+        })
         cls.no_approval_type = cls.RequestType.create({
             'name': 'Test No Approval',
             'code': 'TEST_NO_APPROVAL',
             'approval_required': False,
+            'owner_id': cls.admin.id,
+            'fulfillment_team_id': cls.team.id,
             'fulfillment_owner_id': cls.admin.id,
             'sla_hours': 24,
         })
@@ -27,6 +38,8 @@ class TestOperationsRequest(TransactionCase):
             'name': 'Test Approval',
             'code': 'TEST_APPROVAL',
             'approval_required': True,
+            'owner_id': cls.admin.id,
+            'fulfillment_team_id': cls.team.id,
             'approver_id': cls.admin.id,
             'fulfillment_owner_id': cls.admin.id,
             'sla_hours': 24,
@@ -53,6 +66,7 @@ class TestOperationsRequest(TransactionCase):
         self.assertTrue(request.submitted_at)
         self.assertTrue(request.approved_at)
         self.assertTrue(request.due_date)
+        self.assertEqual(request.approval_ids.decision, 'auto_approved')
 
     def test_submit_requires_approval_owner(self):
         with self.assertRaises(ValidationError):
@@ -70,8 +84,13 @@ class TestOperationsRequest(TransactionCase):
         self.assertEqual(request.state, 'pending_approval')
         request.action_approve()
         self.assertEqual(request.state, 'approved')
+        self.assertEqual(len(request.approval_ids), 1)
+        self.assertEqual(request.approval_ids.acting_user_id, self.admin)
         request.action_start_fulfillment()
+        self.assertEqual(len(request.fulfillment_ids), 1)
+        self.assertEqual(request.fulfillment_ids.state, 'in_progress')
         request.action_mark_fulfilled()
+        self.assertEqual(request.fulfillment_ids.state, 'fulfilled')
         request.action_close()
         self.assertEqual(request.state, 'closed')
 
@@ -84,6 +103,118 @@ class TestOperationsRequest(TransactionCase):
         request.action_resubmit()
         self.assertEqual(request.state, 'pending_approval')
         self.assertFalse(request.change_request_reason)
+        self.assertEqual(request.request_version, 2)
+        self.assertEqual(len(request.approval_ids), 1)
+
+    def test_approval_history_is_immutable(self):
+        request = self._create_request(self.approval_type).with_user(self.admin)
+        request.action_submit()
+        request.approval_comment = 'Approved for the pilot.'
+        request.action_approve()
+        approval = request.approval_ids
+        with self.assertRaises(UserError):
+            approval.sudo().write({'decision_comment': 'Tampered'})
+        with self.assertRaises(UserError):
+            approval.sudo().unlink()
+
+    def test_rejection_is_persisted_as_an_approval_record(self):
+        request = self._create_request(self.approval_type).with_user(self.admin)
+        request.action_submit()
+        request.rejection_reason = 'Insufficient justification.'
+        request.action_reject()
+        self.assertEqual(request.state, 'rejected')
+        self.assertEqual(request.approval_ids.decision, 'rejected')
+        self.assertEqual(request.approval_ids.decision_comment, 'Insufficient justification.')
+
+    def test_required_attachment_is_validated_at_submission(self):
+        attachment_type = self.RequestType.create({
+            'name': 'Attachment Required',
+            'code': 'TEST_ATTACHMENT_REQUIRED',
+            'approval_required': False,
+            'attachment_required': True,
+            'fulfillment_owner_id': self.admin.id,
+            'sla_hours': 24,
+        })
+        request = self._create_request(attachment_type)
+        with self.assertRaises(ValidationError):
+            request.action_submit()
+        self.env['ir.attachment'].create({
+            'name': 'supporting-evidence.txt',
+            'datas': base64.b64encode(b'phase two evidence'),
+            'res_model': 'operations.request',
+            'res_id': request.id,
+        })
+        request.action_submit()
+        self.assertEqual(request.state, 'approved')
+
+    def test_archived_request_type_cannot_be_used_for_new_requests(self):
+        archived_type = self.RequestType.create({
+            'name': 'Archived Type',
+            'code': 'TEST_ARCHIVED',
+            'approval_required': False,
+            'fulfillment_owner_id': self.admin.id,
+            'sla_hours': 24,
+        })
+        archived_type.active = False
+        with self.assertRaises(ValidationError):
+            self._create_request(archived_type)
+
+    def test_existing_request_remains_linked_to_archived_type(self):
+        request_type = self.RequestType.create({
+            'name': 'Historical Type',
+            'code': 'TEST_HISTORICAL',
+            'approval_required': False,
+            'fulfillment_owner_id': self.admin.id,
+            'sla_hours': 24,
+        })
+        request = self._create_request(request_type)
+        request_type.active = False
+        self.assertFalse(request_type.active)
+        self.assertEqual(request.request_type_id, request_type)
+
+    def test_negative_amount_is_rejected(self):
+        with self.assertRaises(ValidationError):
+            self._create_request(self.no_approval_type).write({'amount': -1})
+
+    def test_reapproval_keeps_previous_decision_history(self):
+        request = self._create_request(self.approval_type).with_user(self.admin)
+        request.action_submit()
+        request.change_request_reason = 'Add the target system.'
+        request.action_request_changes()
+        request.action_resubmit()
+        request.action_approve()
+        self.assertEqual(len(request.approval_ids), 2)
+        self.assertEqual(request.approval_ids.mapped('decision'), ['changes_requested', 'approved'])
+        self.assertEqual(request.approval_ids.mapped('request_version'), [1, 2])
+
+    def test_fulfillment_constraints_are_server_side(self):
+        request = self._create_request(self.no_approval_type)
+        with self.assertRaises(ValidationError):
+            self.env['operations.request.fulfillment'].create({
+                'request_id': request.id,
+                'state': 'blocked',
+            })
+        with self.assertRaises(ValidationError):
+            self.env['operations.request.fulfillment'].create({
+                'request_id': request.id,
+                'state': 'fulfilled',
+            })
+
+    def test_fulfillment_block_reason_and_history(self):
+        request = self._create_request(self.no_approval_type).with_user(self.admin)
+        request.action_submit()
+        request.action_start_fulfillment()
+        request.block_reason = 'Waiting for supplier confirmation.'
+        request.action_block()
+        fulfillment = request.fulfillment_ids
+        self.assertEqual(fulfillment.state, 'blocked')
+        self.assertEqual(fulfillment.block_reason, 'Waiting for supplier confirmation.')
+        self.assertEqual(len(request.approval_ids), 1)
+        request.action_unblock()
+        request.completion_notes = 'Supplier confirmation received.'
+        request.action_mark_fulfilled()
+        self.assertEqual(fulfillment.state, 'fulfilled')
+        self.assertEqual(fulfillment.completion_notes, 'Supplier confirmation received.')
 
     def test_block_requires_reason(self):
         request = self._create_request(self.no_approval_type)

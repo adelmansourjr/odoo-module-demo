@@ -7,6 +7,7 @@
         <menuitem id="operations_request_menu_my_fulfillment" name="Fulfillment Queue" action="operations_request_action" sequence="13" groups="operations_request_hub.group_request_fulfillment"/>
         <menuitem id="operations_request_menu_configuration" name="Configuration" sequence="90" groups="operations_request_hub.group_request_admin">
             <menuitem id="operations_request_menu_request_types" name="Request Types" action="operations_request_type_action" sequence="10"/>
+            <menuitem id="operations_request_menu_teams" name="Fulfillment Teams" action="operations_request_team_action" sequence="20"/>
         </menuitem>
     </menuitem>
 </odoo>

@@ -9,10 +9,15 @@
                 <field name="title"/>
                 <field name="request_type_id"/>
                 <field name="requester_id" widget="many2one_avatar_user"/>
+                <field name="department" optional="show"/>
+                <field name="operational_team_id" optional="show"/>
+                <field name="confidentiality" optional="hide"/>
                 <field name="priority" widget="priority"/>
                 <field name="state" widget="badge" decoration-info="state in ['submitted', 'pending_approval']" decoration-success="state in ['approved', 'fulfilled', 'closed']" decoration-warning="state in ['changes_requested', 'blocked']" decoration-danger="state in ['rejected', 'cancelled']"/>
                 <field name="approver_id" optional="show"/>
                 <field name="fulfillment_owner_id" optional="show"/>
+                <field name="request_version" optional="hide"/>
+                <field name="request_attachment_count" optional="hide"/>
                 <field name="due_date" optional="show"/>
                 <field name="sla_status" widget="badge" optional="show" decoration-success="sla_status == 'on_track'" decoration-warning="sla_status == 'at_risk'" decoration-danger="sla_status in ['breached', 'completed_late']"/>
                 <field name="company_id" groups="base.group_multi_company" optional="hide"/>
@@ -51,11 +56,16 @@
                             <field name="request_type_id" readonly="state not in ['draft', 'changes_requested']"/>
                             <field name="requester_id" readonly="state not in ['draft', 'changes_requested']"/>
                             <field name="company_id" groups="base.group_multi_company" readonly="state not in ['draft', 'changes_requested']"/>
+                            <field name="department" readonly="state not in ['draft', 'changes_requested']"/>
+                            <field name="operational_team_id" readonly="state not in ['draft', 'changes_requested']"/>
+                            <field name="confidentiality" readonly="state not in ['draft', 'changes_requested']"/>
                             <field name="priority" widget="priority" readonly="state not in ['draft', 'changes_requested']"/>
                         </group>
                         <group>
                             <field name="amount" readonly="state not in ['draft', 'changes_requested']"/>
                             <field name="requested_by_date" readonly="state not in ['draft', 'changes_requested']"/>
+                            <field name="request_version" readonly="1"/>
+                            <field name="request_attachment_count" readonly="1"/>
                             <field name="due_date" readonly="1"/>
                             <field name="sla_status" widget="badge" readonly="1"/>
                             <field name="age_days" readonly="1"/>
@@ -68,7 +78,9 @@
                         </group>
                         <group>
                             <field name="fulfillment_owner_id" readonly="state not in ['draft', 'changes_requested']"/>
+                            <field name="fulfillment_team_id" readonly="state not in ['draft', 'changes_requested']"/>
                             <field name="fulfillment_team" readonly="state not in ['draft', 'changes_requested']"/>
+                            <field name="requester_confirmation_required" readonly="1"/>
                         </group>
                     </group>
                     <notebook>
@@ -78,10 +90,41 @@
                         </page>
                         <page name="workflow_notes" string="Workflow Notes">
                             <group>
+                                <field name="approval_comment" readonly="state != 'pending_approval'" placeholder="Optional approval comment..."/>
                                 <field name="change_request_reason" readonly="state not in ['pending_approval', 'changes_requested']"/>
                                 <field name="rejection_reason" readonly="state != 'pending_approval'"/>
                                 <field name="block_reason" readonly="state not in ['in_fulfillment', 'blocked']"/>
-                                <field name="completion_notes" placeholder="Add completion evidence or notes..."/>
+                                <field name="cancellation_reason" readonly="state in ['closed', 'cancelled', 'rejected']"/>
+                                <field name="completion_notes" readonly="state not in ['in_fulfillment', 'blocked', 'fulfilled']" placeholder="Add completion evidence or notes..."/>
+                            </group>
+                        </page>
+                        <page name="history" string="Approval &amp; Fulfillment History" groups="operations_request_hub.group_request_user,operations_request_hub.group_request_auditor">
+                            <group string="Approval Decisions">
+                                <field name="approval_ids" readonly="1">
+                                    <list create="0" edit="0" delete="0">
+                                        <field name="request_version"/>
+                                        <field name="approval_sequence"/>
+                                        <field name="workflow_step"/>
+                                        <field name="approver_id"/>
+                                        <field name="acting_user_id"/>
+                                        <field name="decision"/>
+                                        <field name="decision_at"/>
+                                        <field name="decision_comment" optional="show"/>
+                                    </list>
+                                </field>
+                            </group>
+                            <group string="Fulfillment Records">
+                                <field name="fulfillment_ids" readonly="1">
+                                    <list create="0" edit="0" delete="0">
+                                        <field name="fulfillment_team_id"/>
+                                        <field name="fulfillment_owner_id"/>
+                                        <field name="state"/>
+                                        <field name="start_date"/>
+                                        <field name="completion_date"/>
+                                        <field name="block_reason" optional="show"/>
+                                        <field name="evidence_attachment_count" optional="show"/>
+                                    </list>
+                                </field>
                             </group>
                         </page>
                         <page name="timestamps" string="Timeline" groups="operations_request_hub.group_request_manager,operations_request_hub.group_request_admin,operations_request_hub.group_request_auditor">

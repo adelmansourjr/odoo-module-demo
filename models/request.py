@@ -1,4 +1,5 @@
 from datetime import timedelta
+import re
 
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, UserError, ValidationError
@@ -29,6 +30,8 @@ class OperationsRequest(models.Model):
         required=True,
         tracking=True,
         domain=[('active', '=', True)],
+        ondelete='restrict',
+        check_company=True,
     )
     requester_id = fields.Many2one(
         'res.users',
@@ -44,7 +47,21 @@ class OperationsRequest(models.Model):
         required=True,
         default=lambda self: self.env.company,
         index=True,
+        tracking=True,
     )
+    department = fields.Char(string='Department', tracking=True)
+    operational_team_id = fields.Many2one(
+        'operations.request.team',
+        string='Operational Team',
+        tracking=True,
+        ondelete='restrict',
+        check_company=True,
+    )
+    confidentiality = fields.Selection([
+        ('internal', 'Internal'),
+        ('confidential', 'Confidential'),
+        ('restricted', 'Restricted'),
+    ], default='internal', required=True, tracking=True, index=True)
     priority = fields.Selection([
         ('0', 'Normal'),
         ('1', 'High'),
@@ -71,7 +88,7 @@ class OperationsRequest(models.Model):
         related='company_id.currency_id',
         readonly=True,
     )
-    requested_by_date = fields.Date(string='Required By')
+    requested_by_date = fields.Date(string='Required By', tracking=True)
     approver_id = fields.Many2one(
         'res.users',
         string='Current Approver',
@@ -84,7 +101,46 @@ class OperationsRequest(models.Model):
         tracking=True,
         domain=[('share', '=', False)],
     )
-    fulfillment_team = fields.Char(string='Fulfillment Team')
+    fulfillment_team_id = fields.Many2one(
+        'operations.request.team',
+        string='Fulfillment Team',
+        tracking=True,
+        ondelete='restrict',
+        check_company=True,
+    )
+    fulfillment_team = fields.Char(string='Legacy Fulfillment Team Label')
+    requester_confirmation_required = fields.Boolean(
+        related='request_type_id.requester_confirmation_required',
+        string='Requester Confirmation Required',
+        readonly=True,
+    )
+    request_version = fields.Integer(
+        string='Request Version',
+        required=True,
+        default=1,
+        readonly=True,
+        copy=False,
+        tracking=True,
+    )
+    approval_comment = fields.Text(copy=False)
+    approval_ids = fields.One2many(
+        'operations.request.approval',
+        'request_id',
+        string='Approval History',
+        readonly=True,
+        copy=False,
+    )
+    fulfillment_ids = fields.One2many(
+        'operations.request.fulfillment',
+        'request_id',
+        string='Fulfillment Records',
+        readonly=True,
+        copy=False,
+    )
+    request_attachment_count = fields.Integer(
+        compute='_compute_attachment_count',
+        string='Request Attachment Count',
+    )
     submitted_at = fields.Datetime(readonly=True, copy=False, tracking=True)
     approved_at = fields.Datetime(readonly=True, copy=False, tracking=True)
     fulfilled_at = fields.Datetime(readonly=True, copy=False, tracking=True)
@@ -102,7 +158,8 @@ class OperationsRequest(models.Model):
     rejection_reason = fields.Text(copy=False, tracking=True)
     change_request_reason = fields.Text(copy=False, tracking=True)
     block_reason = fields.Text(copy=False, tracking=True)
-    completion_notes = fields.Text(copy=False)
+    cancellation_reason = fields.Text(copy=False, tracking=True)
+    completion_notes = fields.Text(copy=False, tracking=True)
     active = fields.Boolean(default=True)
 
     @api.model_create_multi
@@ -114,8 +171,15 @@ class OperationsRequest(models.Model):
             vals.setdefault('company_id', self.env.company.id)
             request_type = self.env['operations.request.type'].browse(vals.get('request_type_id'))
             if request_type.exists():
+                if not request_type.active:
+                    raise ValidationError(_('Archived request types cannot be selected for new requests.'))
+                request_company = self.env['res.company'].browse(vals['company_id'])
+                if request_type.company_id != request_company and not self.env.user.has_group('base.group_system'):
+                    raise ValidationError(_('The request type must belong to the selected company.'))
                 vals.setdefault('approver_id', request_type.approver_id.id)
+                vals.setdefault('operational_team_id', request_type.fulfillment_team_id.id)
                 vals.setdefault('fulfillment_owner_id', request_type.fulfillment_owner_id.id)
+                vals.setdefault('fulfillment_team_id', request_type.fulfillment_team_id.id)
                 vals.setdefault('fulfillment_team', request_type.fulfillment_team)
         return super().create(vals_list)
 
@@ -123,10 +187,26 @@ class OperationsRequest(models.Model):
     def _onchange_request_type_id(self):
         if self.request_type_id:
             self.approver_id = self.request_type_id.approver_id
+            self.operational_team_id = self.request_type_id.fulfillment_team_id
             self.fulfillment_owner_id = self.request_type_id.fulfillment_owner_id
+            self.fulfillment_team_id = self.request_type_id.fulfillment_team_id
             self.fulfillment_team = self.request_type_id.fulfillment_team
 
-    @api.depends('state', 'due_date', 'fulfilled_at', 'closed_at')
+    @api.depends('message_ids.attachment_ids')
+    def _compute_attachment_count(self):
+        Attachment = self.env['ir.attachment'].sudo()
+        counts = {
+            request_id: count
+            for request_id, count in Attachment._read_group(
+                [('res_model', '=', self._name), ('res_id', 'in', self.ids)],
+                ['res_id'],
+                ['__count'],
+            )
+        }
+        for request in self:
+            request.request_attachment_count = counts.get(request.id, 0)
+
+    @api.depends('state', 'submitted_at', 'due_date', 'fulfilled_at', 'closed_at')
     def _compute_sla_status(self):
         now = fields.Datetime.now()
         for request in self:
@@ -134,7 +214,7 @@ class OperationsRequest(models.Model):
                 request.sla_status = 'none'
                 continue
             completion_date = request.closed_at or request.fulfilled_at
-            if request.state in self.TERMINAL_STATES or request.state in ('fulfilled', 'closed'):
+            if request.state in ('fulfilled', 'closed') and completion_date:
                 request.sla_status = 'completed_on_time' if completion_date <= request.due_date else 'completed_late'
                 continue
             if now > request.due_date:
@@ -154,6 +234,21 @@ class OperationsRequest(models.Model):
             end = request.closed_at or request.fulfilled_at or now
             request.age_days = max((end - request.submitted_at).total_seconds() / 86400, 0.0)
 
+    @api.constrains('request_type_id', 'company_id')
+    def _check_request_type_company_and_activity(self):
+        for request in self:
+            if request.request_type_id.company_id != request.company_id:
+                raise ValidationError(_('The request type and request company must match.'))
+            if request.state in self.DRAFT_STATES and not request.request_type_id.active:
+                raise ValidationError(_('Archived request types cannot be selected for new requests.'))
+
+    @api.constrains('title', 'description', 'business_justification')
+    def _check_required_content(self):
+        for request in self:
+            description = re.sub(r'<[^>]*>', '', request.description or '').strip()
+            if not request.title or not description or not request.business_justification:
+                raise ValidationError(_('Title, request details, and business justification are required.'))
+
     @api.constrains('amount')
     def _check_amount(self):
         for request in self:
@@ -166,6 +261,13 @@ class OperationsRequest(models.Model):
         for request in self:
             if request.requested_by_date and request.requested_by_date < today and request.state in self.DRAFT_STATES:
                 raise ValidationError('The required-by date cannot be in the past for a draft request.')
+
+    def _attachment_count(self):
+        self.ensure_one()
+        return self.env['ir.attachment'].sudo().search_count([
+            ('res_model', '=', self._name),
+            ('res_id', '=', self.id),
+        ])
 
     def _is_admin(self):
         return self.env.user.has_group('operations_request_hub.group_request_admin')
@@ -181,6 +283,35 @@ class OperationsRequest(models.Model):
     def _post_transition(self, message):
         self.message_post(body=message)
 
+    def _create_approval_record(self, decision, comment=False):
+        self.ensure_one()
+        accountable_approver = self.approver_id or self.request_type_id.owner_id
+        return self.env['operations.request.approval'].sudo().create({
+            'request_id': self.id,
+            'workflow_step': 'Default Approval',
+            'approver_id': accountable_approver.id,
+            'acting_user_id': self.env.user.id,
+            'decision': decision,
+            'decision_comment': comment or False,
+            'decision_at': fields.Datetime.now(),
+            'approval_sequence': 10,
+            'request_version': self.request_version,
+        })
+
+    def _get_or_create_fulfillment(self):
+        self.ensure_one()
+        fulfillment = self.fulfillment_ids.filtered(
+            lambda record: record.state not in ('fulfilled', 'cancelled')
+        )[:1]
+        if fulfillment:
+            return fulfillment
+        return self.env['operations.request.fulfillment'].sudo().create({
+            'request_id': self.id,
+            'fulfillment_team_id': self.fulfillment_team_id.id,
+            'fulfillment_owner_id': self.fulfillment_owner_id.id,
+            'state': 'planned',
+        })
+
     def action_submit(self):
         for request in self:
             request._ensure_single()
@@ -189,6 +320,12 @@ class OperationsRequest(models.Model):
             if not request.description or not request.business_justification:
                 raise ValidationError(_('Request details and business justification are required before submission.'))
             request_type = request.request_type_id
+            if not request_type.active:
+                raise ValidationError(_('Archived request types cannot be submitted.'))
+            if request_type.attachment_required and not request._attachment_count():
+                raise ValidationError(_('At least one attachment is required for this request type.'))
+            if not request.fulfillment_owner_id and not request.fulfillment_team_id and not request.fulfillment_team:
+                raise ValidationError(_('A fulfillment owner or team is required before submission.'))
             now = fields.Datetime.now()
             values = {
                 'submitted_at': now,
@@ -210,6 +347,7 @@ class OperationsRequest(models.Model):
                     'fulfillment_owner_id': request.fulfillment_owner_id.id or self.env.user.id,
                 })
                 request.write(values)
+                request._create_approval_record('auto_approved', _('Automatically approved because no approval is required.'))
                 request._post_transition(_('Request submitted and auto-approved because no approval is required.'))
         return True
 
@@ -227,6 +365,7 @@ class OperationsRequest(models.Model):
                 'approved_at': fields.Datetime.now(),
                 'fulfillment_owner_id': request.fulfillment_owner_id.id or self.env.user.id,
             })
+            request._create_approval_record('approved', request.approval_comment)
             request._post_transition(_('Request approved by %s.') % self.env.user.name)
         return True
 
@@ -240,6 +379,7 @@ class OperationsRequest(models.Model):
             if not request.rejection_reason:
                 raise ValidationError(_('A rejection reason is required.'))
             request.write({'state': 'rejected'})
+            request._create_approval_record('rejected', request.rejection_reason)
             request._post_transition(_('Request rejected by %s: %s') % (self.env.user.name, request.rejection_reason))
         return True
 
@@ -253,6 +393,7 @@ class OperationsRequest(models.Model):
             if not request.change_request_reason:
                 raise ValidationError(_('A reason is required when requesting changes.'))
             request.write({'state': 'changes_requested'})
+            request._create_approval_record('changes_requested', request.change_request_reason)
             request._post_transition(_('Changes requested by %s: %s') % (self.env.user.name, request.change_request_reason))
         return True
 
@@ -261,7 +402,11 @@ class OperationsRequest(models.Model):
             request._ensure_single()
             if request.state != 'changes_requested':
                 raise UserError(_('Only requests with requested changes can be resubmitted.'))
-            request.write({'state': 'pending_approval', 'change_request_reason': False})
+            request.write({
+                'state': 'pending_approval',
+                'change_request_reason': False,
+                'request_version': request.request_version + 1,
+            })
             request._post_transition(_('Request resubmitted for approval.'))
         return True
 
@@ -272,6 +417,12 @@ class OperationsRequest(models.Model):
                 raise UserError(_('Only approved requests can enter fulfillment.'))
             if not (request.fulfillment_owner_id == self.env.user or request._is_manager() or request._is_admin()):
                 raise AccessError(_('You are not authorized to start fulfillment for this request.'))
+            fulfillment = request._get_or_create_fulfillment()
+            now = fields.Datetime.now()
+            fulfillment.sudo().write({
+                'state': 'in_progress',
+                'start_date': fulfillment.start_date or now,
+            })
             request.write({'state': 'in_fulfillment'})
             request._post_transition(_('Fulfillment started by %s.') % self.env.user.name)
         return True
@@ -285,6 +436,8 @@ class OperationsRequest(models.Model):
                 raise ValidationError(_('A block reason is required.'))
             if not (request.fulfillment_owner_id == self.env.user or request._is_manager() or request._is_admin()):
                 raise AccessError(_('You are not authorized to block this request.'))
+            fulfillment = request._get_or_create_fulfillment()
+            fulfillment.sudo().write({'state': 'blocked', 'block_reason': request.block_reason})
             request.write({'state': 'blocked'})
             request._post_transition(_('Request blocked: %s') % request.block_reason)
         return True
@@ -296,6 +449,8 @@ class OperationsRequest(models.Model):
                 raise UserError(_('Only blocked requests can be unblocked.'))
             if not (request.fulfillment_owner_id == self.env.user or request._is_manager() or request._is_admin()):
                 raise AccessError(_('You are not authorized to unblock this request.'))
+            fulfillment = request._get_or_create_fulfillment()
+            fulfillment.sudo().write({'state': 'in_progress', 'block_reason': False})
             request.write({'state': 'in_fulfillment', 'block_reason': False})
             request._post_transition(_('Request returned to fulfillment by %s.') % self.env.user.name)
         return True
@@ -307,7 +462,14 @@ class OperationsRequest(models.Model):
                 raise UserError(_('Only requests in fulfillment can be marked fulfilled.'))
             if not (request.fulfillment_owner_id == self.env.user or request._is_manager() or request._is_admin()):
                 raise AccessError(_('You are not authorized to fulfill this request.'))
-            request.write({'state': 'fulfilled', 'fulfilled_at': fields.Datetime.now()})
+            fulfillment = request._get_or_create_fulfillment()
+            now = fields.Datetime.now()
+            fulfillment.sudo().write({
+                'state': 'fulfilled',
+                'completion_date': now,
+                'completion_notes': request.completion_notes or False,
+            })
+            request.write({'state': 'fulfilled', 'fulfilled_at': now})
             request._post_transition(_('Request fulfilled by %s.') % self.env.user.name)
         return True
 
@@ -329,6 +491,8 @@ class OperationsRequest(models.Model):
                 raise UserError(_('This request is already closed or cancelled.'))
             if not (request.requester_id == self.env.user or request._is_manager() or request._is_admin()):
                 raise AccessError(_('You are not authorized to cancel this request.'))
+            if not request.cancellation_reason:
+                raise ValidationError(_('A cancellation reason is required.'))
             request.write({'state': 'cancelled'})
             request._post_transition(_('Request cancelled by %s.') % self.env.user.name)
         return True

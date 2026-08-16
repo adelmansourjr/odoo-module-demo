@@ -91,4 +91,88 @@
         <field name="groups" eval="[(4, ref('group_request_admin'))]"/>
         <field name="domain_force">[(1, '=', 1)]</field>
     </record>
+
+    <record id="rule_request_team_company_active" model="ir.rule">
+        <field name="name">Users see active teams in their companies</field>
+        <field name="model_id" ref="model_operations_request_team"/>
+        <field name="groups" eval="[(4, ref('group_request_user'))]"/>
+        <field name="domain_force">[('active', '=', True), ('company_id', 'in', company_ids)]</field>
+    </record>
+
+    <record id="rule_request_team_admin_all" model="ir.rule">
+        <field name="name">Administrators see all fulfillment teams</field>
+        <field name="model_id" ref="model_operations_request_team"/>
+        <field name="groups" eval="[(4, ref('group_request_admin'))]"/>
+        <field name="domain_force">[(1, '=', 1)]</field>
+    </record>
+
+    <record id="rule_request_approval_requester" model="ir.rule">
+        <field name="name">Requesters see approval history for their requests</field>
+        <field name="model_id" ref="model_operations_request_approval"/>
+        <field name="groups" eval="[(4, ref('group_request_user'))]"/>
+        <field name="domain_force">[('request_id.requester_id', '=', user.id)]</field>
+    </record>
+
+    <record id="rule_request_approval_assigned" model="ir.rule">
+        <field name="name">Approvers see assigned approval history</field>
+        <field name="model_id" ref="model_operations_request_approval"/>
+        <field name="groups" eval="[(4, ref('group_request_approver'))]"/>
+        <field name="domain_force">['|', ('approver_id', '=', user.id), ('acting_user_id', '=', user.id)]</field>
+    </record>
+
+    <record id="rule_request_approval_auditor" model="ir.rule">
+        <field name="name">Auditors see approval history</field>
+        <field name="model_id" ref="model_operations_request_approval"/>
+        <field name="groups" eval="[(4, ref('group_request_auditor'))]"/>
+        <field name="domain_force">[(1, '=', 1)]</field>
+    </record>
+
+    <record id="rule_request_approval_manager_company" model="ir.rule">
+        <field name="name">Managers see approval history in their companies</field>
+        <field name="model_id" ref="model_operations_request_approval"/>
+        <field name="groups" eval="[(4, ref('group_request_manager'))]"/>
+        <field name="domain_force">[('request_id.company_id', 'in', company_ids)]</field>
+    </record>
+
+    <record id="rule_request_approval_admin" model="ir.rule">
+        <field name="name">Administrators see all approval history</field>
+        <field name="model_id" ref="model_operations_request_approval"/>
+        <field name="groups" eval="[(4, ref('group_request_admin'))]"/>
+        <field name="domain_force">[(1, '=', 1)]</field>
+    </record>
+
+    <record id="rule_request_fulfillment_requester" model="ir.rule">
+        <field name="name">Requesters see fulfillment records for their requests</field>
+        <field name="model_id" ref="model_operations_request_fulfillment"/>
+        <field name="groups" eval="[(4, ref('group_request_user'))]"/>
+        <field name="domain_force">[('request_id.requester_id', '=', user.id)]</field>
+    </record>
+
+    <record id="rule_request_fulfillment_assigned" model="ir.rule">
+        <field name="name">Fulfillment users see assigned fulfillment records</field>
+        <field name="model_id" ref="model_operations_request_fulfillment"/>
+        <field name="groups" eval="[(4, ref('group_request_fulfillment'))]"/>
+        <field name="domain_force">['|', ('fulfillment_owner_id', '=', user.id), ('request_id.fulfillment_owner_id', '=', user.id)]</field>
+    </record>
+
+    <record id="rule_request_fulfillment_auditor" model="ir.rule">
+        <field name="name">Auditors see fulfillment records</field>
+        <field name="model_id" ref="model_operations_request_fulfillment"/>
+        <field name="groups" eval="[(4, ref('group_request_auditor'))]"/>
+        <field name="domain_force">[(1, '=', 1)]</field>
+    </record>
+
+    <record id="rule_request_fulfillment_manager_company" model="ir.rule">
+        <field name="name">Managers see fulfillment records in their companies</field>
+        <field name="model_id" ref="model_operations_request_fulfillment"/>
+        <field name="groups" eval="[(4, ref('group_request_manager'))]"/>
+        <field name="domain_force">[('request_id.company_id', 'in', company_ids)]</field>
+    </record>
+
+    <record id="rule_request_fulfillment_admin" model="ir.rule">
+        <field name="name">Administrators see all fulfillment records</field>
+        <field name="model_id" ref="model_operations_request_fulfillment"/>
+        <field name="groups" eval="[(4, ref('group_request_admin'))]"/>
+        <field name="domain_force">[(1, '=', 1)]</field>
+    </record>
 </odoo>
