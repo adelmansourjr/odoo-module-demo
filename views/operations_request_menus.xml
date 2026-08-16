@@ -3,8 +3,13 @@
     <menuitem id="operations_request_menu_root" name="Operations Hub" sequence="45" groups="operations_request_hub.group_request_user,operations_request_hub.group_request_auditor">
         <menuitem id="operations_request_menu_requests" name="Requests" action="operations_request_action" sequence="10" groups="operations_request_hub.group_request_user,operations_request_hub.group_request_auditor"/>
         <menuitem id="operations_request_menu_my_requests" name="My Requests" action="operations_request_action" sequence="11" groups="operations_request_hub.group_request_user"/>
-        <menuitem id="operations_request_menu_my_approvals" name="My Approvals" action="operations_request_action" sequence="12" groups="operations_request_hub.group_request_approver"/>
-        <menuitem id="operations_request_menu_my_fulfillment" name="Fulfillment Queue" action="operations_request_action" sequence="13" groups="operations_request_hub.group_request_fulfillment"/>
+        <menuitem id="operations_request_menu_my_approvals" name="My Approvals" action="operations_request_approval_action" sequence="12" groups="operations_request_hub.group_request_approver"/>
+        <menuitem id="operations_request_menu_my_fulfillment" name="Fulfillment Queue" action="operations_request_fulfillment_action" sequence="13" groups="operations_request_hub.group_request_fulfillment,operations_request_hub.group_request_manager"/>
+        <menuitem id="operations_request_menu_team_requests" name="Team Requests" action="operations_request_team_requests_action" sequence="14" groups="operations_request_hub.group_request_manager"/>
+        <menuitem id="operations_request_menu_reports" name="Operations Views" sequence="80" groups="operations_request_hub.group_request_manager,operations_request_hub.group_request_auditor">
+            <menuitem id="operations_request_menu_report_requests" name="Request Overview" action="operations_request_action" sequence="10"/>
+            <menuitem id="operations_request_menu_report_fulfillment" name="Fulfillment Overview" action="operations_request_fulfillment_action" sequence="20"/>
+        </menuitem>
         <menuitem id="operations_request_menu_configuration" name="Configuration" sequence="90" groups="operations_request_hub.group_request_admin">
             <menuitem id="operations_request_menu_request_types" name="Request Types" action="operations_request_type_action" sequence="10"/>
             <menuitem id="operations_request_menu_teams" name="Fulfillment Teams" action="operations_request_team_action" sequence="20"/>
@@ -13,4 +18,5 @@
             <menuitem id="operations_request_menu_escalation_rules" name="SLA Escalation Rules" action="operations_request_escalation_rule_action" sequence="50"/>
         </menuitem>
     </menuitem>
+
 </odoo>

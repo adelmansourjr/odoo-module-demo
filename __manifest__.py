@@ -13,6 +13,8 @@
         'data/operations_request_data.xml',
         'data/operations_request_cron.xml',
         'views/operations_request_workflow_views.xml',
+        'views/operations_request_approval_views.xml',
+        'views/operations_request_fulfillment_views.xml',
         'views/operations_request_type_views.xml',
         'views/operations_request_team_views.xml',
         'views/operations_request_views.xml',

@@ -236,4 +236,12 @@
             <p>Submit a structured request and follow it through approval and fulfillment.</p>
         </field>
     </record>
+
+    <record id="operations_request_team_requests_action" model="ir.actions.act_window">
+        <field name="name">Team Requests</field>
+        <field name="res_model">operations.request</field>
+        <field name="view_mode">kanban,list,form</field>
+        <field name="search_view_id" ref="operations_request_view_search"/>
+        <field name="context">{'search_default_open': 1}</field>
+    </record>
 </odoo>
