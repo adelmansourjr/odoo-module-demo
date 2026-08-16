@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="res_groups_privilege_operations_request" model="res.groups.privilege">
+        <field name="name">Operations Request Hub</field>
+        <field name="category_id" ref="base.module_category_services"/>
+        <field name="sequence">35</field>
+    </record>
+
+    <record id="group_request_user" model="res.groups">
+        <field name="name">Request User</field>
+        <field name="privilege_id" ref="res_groups_privilege_operations_request"/>
+        <field name="implied_ids" eval="[(4, ref('base.group_user'))]"/>
+    </record>
+
+    <record id="group_request_approver" model="res.groups">
+        <field name="name">Request Approver</field>
+        <field name="privilege_id" ref="res_groups_privilege_operations_request"/>
+        <field name="implied_ids" eval="[(4, ref('group_request_user'))]"/>
+    </record>
+
+    <record id="group_request_fulfillment" model="res.groups">
+        <field name="name">Fulfillment User</field>
+        <field name="privilege_id" ref="res_groups_privilege_operations_request"/>
+        <field name="implied_ids" eval="[(4, ref('group_request_user'))]"/>
+    </record>
+
+    <record id="group_request_manager" model="res.groups">
+        <field name="name">Operations Manager</field>
+        <field name="privilege_id" ref="res_groups_privilege_operations_request"/>
+        <field name="implied_ids" eval="[(4, ref('group_request_user'))]"/>
+    </record>
+
+    <record id="group_request_admin" model="res.groups">
+        <field name="name">Operations Administrator</field>
+        <field name="privilege_id" ref="res_groups_privilege_operations_request"/>
+        <field name="implied_ids" eval="[(4, ref('base.group_system')), (4, ref('group_request_manager'))]"/>
+        <field name="user_ids" eval="[(4, ref('base.user_root')), (4, ref('base.user_admin'))]"/>
+    </record>
+
+    <record id="group_request_auditor" model="res.groups">
+        <field name="name">Operations Auditor</field>
+        <field name="privilege_id" ref="res_groups_privilege_operations_request"/>
+        <field name="implied_ids" eval="[(4, ref('base.group_user'))]"/>
+    </record>
+
+    <record id="rule_request_user_own" model="ir.rule">
+        <field name="name">Request users see their own requests</field>
+        <field name="model_id" ref="model_operations_request"/>
+        <field name="groups" eval="[(4, ref('group_request_user'))]"/>
+        <field name="domain_force">[('requester_id', '=', user.id)]</field>
+    </record>
+
+    <record id="rule_request_approver_assigned" model="ir.rule">
+        <field name="name">Approvers see assigned requests</field>
+        <field name="model_id" ref="model_operations_request"/>
+        <field name="groups" eval="[(4, ref('group_request_approver'))]"/>
+        <field name="domain_force">[('approver_id', '=', user.id)]</field>
+    </record>
+
+    <record id="rule_request_fulfillment_assigned" model="ir.rule">
+        <field name="name">Fulfillment users see assigned requests</field>
+        <field name="model_id" ref="model_operations_request"/>
+        <field name="groups" eval="[(4, ref('group_request_fulfillment'))]"/>
+        <field name="domain_force">[('fulfillment_owner_id', '=', user.id)]</field>
+    </record>
+
+    <record id="rule_request_manager_company" model="ir.rule">
+        <field name="name">Managers see company requests</field>
+        <field name="model_id" ref="model_operations_request"/>
+        <field name="groups" eval="[(4, ref('group_request_manager'))]"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
+
+    <record id="rule_request_admin_all" model="ir.rule">
+        <field name="name">Administrators see all requests</field>
+        <field name="model_id" ref="model_operations_request"/>
+        <field name="groups" eval="[(4, ref('group_request_admin'))]"/>
+        <field name="domain_force">[(1, '=', 1)]</field>
+    </record>
+
+    <record id="rule_request_type_active_users" model="ir.rule">
+        <field name="name">Users see active request types</field>
+        <field name="model_id" ref="model_operations_request_type"/>
+        <field name="groups" eval="[(4, ref('group_request_user'))]"/>
+        <field name="domain_force">[('active', '=', True)]</field>
+    </record>
+
+    <record id="rule_request_type_admin_all" model="ir.rule">
+        <field name="name">Administrators see all request types</field>
+        <field name="model_id" ref="model_operations_request_type"/>
+        <field name="groups" eval="[(4, ref('group_request_admin'))]"/>
+        <field name="domain_force">[(1, '=', 1)]</field>
+    </record>
+</odoo>

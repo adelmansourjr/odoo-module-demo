@@ -1,0 +1,334 @@
+from datetime import timedelta
+
+from odoo import api, fields, models, _
+from odoo.exceptions import AccessError, UserError, ValidationError
+
+
+class OperationsRequest(models.Model):
+    _name = 'operations.request'
+    _description = 'Operations Request'
+    _inherit = ['mail.thread', 'mail.activity.mixin']
+    _order = 'priority desc, create_date desc, id desc'
+
+    DRAFT_STATES = ('draft', 'changes_requested')
+    TERMINAL_STATES = ('rejected', 'cancelled', 'closed')
+
+    name = fields.Char(
+        string='Reference',
+        required=True,
+        readonly=True,
+        copy=False,
+        default='New',
+        index=True,
+        tracking=True,
+    )
+    title = fields.Char(required=True, tracking=True)
+    request_type_id = fields.Many2one(
+        'operations.request.type',
+        string='Request Type',
+        required=True,
+        tracking=True,
+        domain=[('active', '=', True)],
+    )
+    requester_id = fields.Many2one(
+        'res.users',
+        string='Requester',
+        required=True,
+        default=lambda self: self.env.user,
+        tracking=True,
+        domain=[('share', '=', False)],
+    )
+    company_id = fields.Many2one(
+        'res.company',
+        string='Company',
+        required=True,
+        default=lambda self: self.env.company,
+        index=True,
+    )
+    priority = fields.Selection([
+        ('0', 'Normal'),
+        ('1', 'High'),
+        ('2', 'Urgent'),
+    ], default='0', required=True, tracking=True)
+    state = fields.Selection([
+        ('draft', 'Draft'),
+        ('submitted', 'Submitted'),
+        ('pending_approval', 'Awaiting Approval'),
+        ('changes_requested', 'Changes Requested'),
+        ('approved', 'Approved'),
+        ('in_fulfillment', 'In Fulfillment'),
+        ('blocked', 'Blocked'),
+        ('fulfilled', 'Fulfilled'),
+        ('closed', 'Closed'),
+        ('rejected', 'Rejected'),
+        ('cancelled', 'Cancelled'),
+    ], default='draft', required=True, tracking=True, index=True)
+    description = fields.Html(string='Request Details', required=True)
+    business_justification = fields.Text(required=True, tracking=True)
+    amount = fields.Monetary(default=0.0, tracking=True)
+    currency_id = fields.Many2one(
+        'res.currency',
+        related='company_id.currency_id',
+        readonly=True,
+    )
+    requested_by_date = fields.Date(string='Required By')
+    approver_id = fields.Many2one(
+        'res.users',
+        string='Current Approver',
+        tracking=True,
+        domain=[('share', '=', False)],
+    )
+    fulfillment_owner_id = fields.Many2one(
+        'res.users',
+        string='Fulfillment Owner',
+        tracking=True,
+        domain=[('share', '=', False)],
+    )
+    fulfillment_team = fields.Char(string='Fulfillment Team')
+    submitted_at = fields.Datetime(readonly=True, copy=False, tracking=True)
+    approved_at = fields.Datetime(readonly=True, copy=False, tracking=True)
+    fulfilled_at = fields.Datetime(readonly=True, copy=False, tracking=True)
+    closed_at = fields.Datetime(readonly=True, copy=False, tracking=True)
+    due_date = fields.Datetime(string='SLA Due', readonly=True, copy=False, tracking=True)
+    sla_status = fields.Selection([
+        ('none', 'Not Started'),
+        ('on_track', 'On Track'),
+        ('at_risk', 'At Risk'),
+        ('breached', 'Breached'),
+        ('completed_on_time', 'Completed On Time'),
+        ('completed_late', 'Completed Late'),
+    ], compute='_compute_sla_status', string='SLA Status')
+    age_days = fields.Float(compute='_compute_age_days', string='Age (days)')
+    rejection_reason = fields.Text(copy=False, tracking=True)
+    change_request_reason = fields.Text(copy=False, tracking=True)
+    block_reason = fields.Text(copy=False, tracking=True)
+    completion_notes = fields.Text(copy=False)
+    active = fields.Boolean(default=True)
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        for vals in vals_list:
+            if vals.get('name', 'New') == 'New':
+                vals['name'] = self.env['ir.sequence'].next_by_code('operations.request') or 'New'
+            vals.setdefault('requester_id', self.env.user.id)
+            vals.setdefault('company_id', self.env.company.id)
+            request_type = self.env['operations.request.type'].browse(vals.get('request_type_id'))
+            if request_type.exists():
+                vals.setdefault('approver_id', request_type.approver_id.id)
+                vals.setdefault('fulfillment_owner_id', request_type.fulfillment_owner_id.id)
+                vals.setdefault('fulfillment_team', request_type.fulfillment_team)
+        return super().create(vals_list)
+
+    @api.onchange('request_type_id')
+    def _onchange_request_type_id(self):
+        if self.request_type_id:
+            self.approver_id = self.request_type_id.approver_id
+            self.fulfillment_owner_id = self.request_type_id.fulfillment_owner_id
+            self.fulfillment_team = self.request_type_id.fulfillment_team
+
+    @api.depends('state', 'due_date', 'fulfilled_at', 'closed_at')
+    def _compute_sla_status(self):
+        now = fields.Datetime.now()
+        for request in self:
+            if not request.submitted_at or not request.due_date:
+                request.sla_status = 'none'
+                continue
+            completion_date = request.closed_at or request.fulfilled_at
+            if request.state in self.TERMINAL_STATES or request.state in ('fulfilled', 'closed'):
+                request.sla_status = 'completed_on_time' if completion_date <= request.due_date else 'completed_late'
+                continue
+            if now > request.due_date:
+                request.sla_status = 'breached'
+            elif (request.due_date - now).total_seconds() <= 24 * 3600:
+                request.sla_status = 'at_risk'
+            else:
+                request.sla_status = 'on_track'
+
+    @api.depends('submitted_at', 'closed_at', 'fulfilled_at', 'state')
+    def _compute_age_days(self):
+        now = fields.Datetime.now()
+        for request in self:
+            if not request.submitted_at:
+                request.age_days = 0.0
+                continue
+            end = request.closed_at or request.fulfilled_at or now
+            request.age_days = max((end - request.submitted_at).total_seconds() / 86400, 0.0)
+
+    @api.constrains('amount')
+    def _check_amount(self):
+        for request in self:
+            if request.amount < 0:
+                raise ValidationError('The request amount cannot be negative.')
+
+    @api.constrains('requested_by_date')
+    def _check_requested_by_date(self):
+        today = fields.Date.context_today(self)
+        for request in self:
+            if request.requested_by_date and request.requested_by_date < today and request.state in self.DRAFT_STATES:
+                raise ValidationError('The required-by date cannot be in the past for a draft request.')
+
+    def _is_admin(self):
+        return self.env.user.has_group('operations_request_hub.group_request_admin')
+
+    def _is_manager(self):
+        return self.env.user.has_group('operations_request_hub.group_request_manager')
+
+    def _ensure_single(self):
+        self.ensure_one()
+        if not self.active:
+            raise UserError(_('Archived requests cannot be changed.'))
+
+    def _post_transition(self, message):
+        self.message_post(body=message)
+
+    def action_submit(self):
+        for request in self:
+            request._ensure_single()
+            if request.state not in self.DRAFT_STATES:
+                raise UserError(_('Only draft or returned requests can be submitted.'))
+            if not request.description or not request.business_justification:
+                raise ValidationError(_('Request details and business justification are required before submission.'))
+            request_type = request.request_type_id
+            now = fields.Datetime.now()
+            values = {
+                'submitted_at': now,
+                'due_date': now + timedelta(hours=request_type.sla_hours),
+                'change_request_reason': False,
+            }
+            if request_type.approval_required:
+                if not request.approver_id:
+                    raise ValidationError(_('No approver is configured for this request type.'))
+                if request_type.prevent_self_approval and request.approver_id == request.requester_id:
+                    raise ValidationError(_('Self-approval is not allowed for this request.'))
+                values['state'] = 'pending_approval'
+                request.write(values)
+                request._post_transition(_('Request submitted and routed to %s.') % request.approver_id.name)
+            else:
+                values.update({
+                    'state': 'approved',
+                    'approved_at': now,
+                    'fulfillment_owner_id': request.fulfillment_owner_id.id or self.env.user.id,
+                })
+                request.write(values)
+                request._post_transition(_('Request submitted and auto-approved because no approval is required.'))
+        return True
+
+    def action_approve(self):
+        for request in self:
+            request._ensure_single()
+            if request.state != 'pending_approval':
+                raise UserError(_('Only requests awaiting approval can be approved.'))
+            if not (request.approver_id == self.env.user or request._is_admin()):
+                raise AccessError(_('You are not the current approver for this request.'))
+            if request.request_type_id.prevent_self_approval and request.requester_id == self.env.user:
+                raise ValidationError(_('Self-approval is not allowed for this request.'))
+            request.write({
+                'state': 'approved',
+                'approved_at': fields.Datetime.now(),
+                'fulfillment_owner_id': request.fulfillment_owner_id.id or self.env.user.id,
+            })
+            request._post_transition(_('Request approved by %s.') % self.env.user.name)
+        return True
+
+    def action_reject(self):
+        for request in self:
+            request._ensure_single()
+            if request.state not in ('submitted', 'pending_approval'):
+                raise UserError(_('Only submitted requests can be rejected.'))
+            if not (request.approver_id == self.env.user or request._is_admin()):
+                raise AccessError(_('You are not authorized to reject this request.'))
+            if not request.rejection_reason:
+                raise ValidationError(_('A rejection reason is required.'))
+            request.write({'state': 'rejected'})
+            request._post_transition(_('Request rejected by %s: %s') % (self.env.user.name, request.rejection_reason))
+        return True
+
+    def action_request_changes(self):
+        for request in self:
+            request._ensure_single()
+            if request.state != 'pending_approval':
+                raise UserError(_('Only requests awaiting approval can be returned for changes.'))
+            if not (request.approver_id == self.env.user or request._is_admin()):
+                raise AccessError(_('You are not authorized to request changes on this request.'))
+            if not request.change_request_reason:
+                raise ValidationError(_('A reason is required when requesting changes.'))
+            request.write({'state': 'changes_requested'})
+            request._post_transition(_('Changes requested by %s: %s') % (self.env.user.name, request.change_request_reason))
+        return True
+
+    def action_resubmit(self):
+        for request in self:
+            request._ensure_single()
+            if request.state != 'changes_requested':
+                raise UserError(_('Only requests with requested changes can be resubmitted.'))
+            request.write({'state': 'pending_approval', 'change_request_reason': False})
+            request._post_transition(_('Request resubmitted for approval.'))
+        return True
+
+    def action_start_fulfillment(self):
+        for request in self:
+            request._ensure_single()
+            if request.state != 'approved':
+                raise UserError(_('Only approved requests can enter fulfillment.'))
+            if not (request.fulfillment_owner_id == self.env.user or request._is_manager() or request._is_admin()):
+                raise AccessError(_('You are not authorized to start fulfillment for this request.'))
+            request.write({'state': 'in_fulfillment'})
+            request._post_transition(_('Fulfillment started by %s.') % self.env.user.name)
+        return True
+
+    def action_block(self):
+        for request in self:
+            request._ensure_single()
+            if request.state != 'in_fulfillment':
+                raise UserError(_('Only requests in fulfillment can be blocked.'))
+            if not request.block_reason:
+                raise ValidationError(_('A block reason is required.'))
+            if not (request.fulfillment_owner_id == self.env.user or request._is_manager() or request._is_admin()):
+                raise AccessError(_('You are not authorized to block this request.'))
+            request.write({'state': 'blocked'})
+            request._post_transition(_('Request blocked: %s') % request.block_reason)
+        return True
+
+    def action_unblock(self):
+        for request in self:
+            request._ensure_single()
+            if request.state != 'blocked':
+                raise UserError(_('Only blocked requests can be unblocked.'))
+            if not (request.fulfillment_owner_id == self.env.user or request._is_manager() or request._is_admin()):
+                raise AccessError(_('You are not authorized to unblock this request.'))
+            request.write({'state': 'in_fulfillment', 'block_reason': False})
+            request._post_transition(_('Request returned to fulfillment by %s.') % self.env.user.name)
+        return True
+
+    def action_mark_fulfilled(self):
+        for request in self:
+            request._ensure_single()
+            if request.state != 'in_fulfillment':
+                raise UserError(_('Only requests in fulfillment can be marked fulfilled.'))
+            if not (request.fulfillment_owner_id == self.env.user or request._is_manager() or request._is_admin()):
+                raise AccessError(_('You are not authorized to fulfill this request.'))
+            request.write({'state': 'fulfilled', 'fulfilled_at': fields.Datetime.now()})
+            request._post_transition(_('Request fulfilled by %s.') % self.env.user.name)
+        return True
+
+    def action_close(self):
+        for request in self:
+            request._ensure_single()
+            if request.state != 'fulfilled':
+                raise UserError(_('Only fulfilled requests can be closed.'))
+            if not (request.requester_id == self.env.user or request._is_manager() or request._is_admin()):
+                raise AccessError(_('You are not authorized to close this request.'))
+            request.write({'state': 'closed', 'closed_at': fields.Datetime.now()})
+            request._post_transition(_('Request closed by %s.') % self.env.user.name)
+        return True
+
+    def action_cancel(self):
+        for request in self:
+            request._ensure_single()
+            if request.state in self.TERMINAL_STATES:
+                raise UserError(_('This request is already closed or cancelled.'))
+            if not (request.requester_id == self.env.user or request._is_manager() or request._is_admin()):
+                raise AccessError(_('You are not authorized to cancel this request.'))
+            request.write({'state': 'cancelled'})
+            request._post_transition(_('Request cancelled by %s.') % self.env.user.name)
+        return True

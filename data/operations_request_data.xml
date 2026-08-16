@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo noupdate="1">
+    <record id="seq_operations_request" model="ir.sequence">
+        <field name="name">Operations Request</field>
+        <field name="code">operations.request</field>
+        <field name="prefix">ORH-%(year)s-</field>
+        <field name="padding">6</field>
+    </record>
+
+    <record id="request_type_purchase" model="operations.request.type">
+        <field name="name">Purchase Request</field>
+        <field name="code">PURCHASE</field>
+        <field name="category">finance</field>
+        <field name="description">Request a product or service required for business operations.</field>
+        <field name="guidance">Include the item or service, estimated cost, business justification, and required-by date.</field>
+        <field name="approver_id" ref="base.user_admin"/>
+        <field name="fulfillment_owner_id" ref="base.user_admin"/>
+        <field name="fulfillment_team">Procurement</field>
+        <field name="sla_hours">72</field>
+    </record>
+
+    <record id="request_type_access" model="operations.request.type">
+        <field name="name">Access Request</field>
+        <field name="code">ACCESS</field>
+        <field name="category">it</field>
+        <field name="description">Request access to a system, application, folder, or operational resource.</field>
+        <field name="guidance">Specify the system, access level, business justification, and whether access is temporary.</field>
+        <field name="approver_id" ref="base.user_admin"/>
+        <field name="fulfillment_owner_id" ref="base.user_admin"/>
+        <field name="fulfillment_team">IT Operations</field>
+        <field name="sla_hours">48</field>
+    </record>
+
+    <record id="request_type_equipment" model="operations.request.type">
+        <field name="name">Equipment Request</field>
+        <field name="code">EQUIPMENT</field>
+        <field name="category">general</field>
+        <field name="description">Request equipment or an asset required to perform assigned work.</field>
+        <field name="guidance">Specify the equipment category, user, location, business need, and required-by date.</field>
+        <field name="approver_id" ref="base.user_admin"/>
+        <field name="fulfillment_owner_id" ref="base.user_admin"/>
+        <field name="fulfillment_team">Workplace Operations</field>
+        <field name="sla_hours">120</field>
+    </record>
+</odoo>

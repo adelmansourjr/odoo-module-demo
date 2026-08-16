@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="operations_request_demo_access" model="operations.request">
+        <field name="title">Demo access request</field>
+        <field name="request_type_id" ref="request_type_access"/>
+        <field name="requester_id" ref="base.user_admin"/>
+        <field name="description">Grant access to the internal operations workspace.</field>
+        <field name="business_justification">Required for the operations administrator pilot.</field>
+        <field name="priority">1</field>
+    </record>
+</odoo>
