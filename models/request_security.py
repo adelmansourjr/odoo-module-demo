@@ -15,21 +15,32 @@ class OperationsRequestAttachmentSecurity(models.Model):
     operations_request_id = fields.Many2one(
         'operations.request',
         string='Operations Request',
-        compute='_compute_operations_request_id',
-        compute_sudo=True,
         store=True,
         index=True,
         readonly=True,
     )
+    operations_fulfillment_ids = fields.Many2many(
+        'operations.request.fulfillment',
+        'operations_request_fulfillment_attachment_rel',
+        'attachment_id', 'fulfillment_id',
+        string='Operations Fulfillment Records',
+        readonly=True,
+    )
 
-    @api.depends('res_model', 'res_id')
-    def _compute_operations_request_id(self):
-        Request = self.env['operations.request'].sudo()
-        for attachment in self:
-            if attachment.res_model != 'operations.request' or not attachment.res_id:
-                attachment.operations_request_id = False
-                continue
-            attachment.operations_request_id = Request.browse(attachment.res_id).exists()
+    @api.model_create_multi
+    def create(self, vals_list):
+        for vals in vals_list:
+            if vals.get('res_model') == 'operations.request' and vals.get('res_id'):
+                vals['operations_request_id'] = vals['res_id']
+        return super().create(vals_list)
+
+    def write(self, vals):
+        result = super().write(vals)
+        if {'res_model', 'res_id'}.intersection(vals):
+            for attachment in self:
+                parent_id = attachment.res_id if attachment.res_model == 'operations.request' else False
+                attachment.sudo().write({'operations_request_id': parent_id})
+        return result
 
     def _check_access(self, operation):
         result = super()._check_access(operation)
@@ -58,21 +69,17 @@ class OperationsRequestMessageSecurity(models.Model):
     operations_request_id = fields.Many2one(
         'operations.request',
         string='Operations Request',
-        compute='_compute_operations_request_id',
-        compute_sudo=True,
         store=True,
         index=True,
         readonly=True,
     )
 
-    @api.depends('model', 'res_id')
-    def _compute_operations_request_id(self):
-        Request = self.env['operations.request'].sudo()
-        for message in self:
-            if message.model != 'operations.request' or not message.res_id:
-                message.operations_request_id = False
-                continue
-            message.operations_request_id = Request.browse(message.res_id).exists()
+    @api.model_create_multi
+    def create(self, vals_list):
+        for vals in vals_list:
+            if vals.get('model') == 'operations.request' and vals.get('res_id'):
+                vals['operations_request_id'] = vals['res_id']
+        return super().create(vals_list)
 
     def _check_access(self, operation):
         result = super()._check_access(operation)

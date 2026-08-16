@@ -25,4 +25,4 @@ Standard Odoo export does not bypass record rules. The module does not grant a s
 
 ## Security test coverage
 
-The automated suite covers requester/manager/auditor search visibility, restricted attachment and chatter visibility, direct attachment reads, delegation access, immutable audit history, and the complete pre-existing workflow suite. The local Odoo run completed with 26 tests, 0 failures, and 0 errors.
+The automated suite covers requester/manager/auditor search visibility, restricted attachment and chatter visibility, direct attachment reads, fulfillment evidence inheritance, delegation access, immutable audit history, and the complete pre-existing workflow suite. The latest local Odoo run completed with 29 module tests (27 reported by Odoo's database-loading summary), 0 failures, and 0 errors.

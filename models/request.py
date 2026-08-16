@@ -2,6 +2,7 @@ from datetime import timedelta
 import re
 
 from odoo import api, fields, models, _
+from odoo.fields import Domain
 from odoo.exceptions import AccessError, UserError, ValidationError
 
 
@@ -207,7 +208,7 @@ class OperationsRequest(models.Model):
         ('breached', 'Breached'),
         ('completed_on_time', 'Completed On Time'),
         ('completed_late', 'Completed Late'),
-    ], compute='_compute_sla_status', string='SLA Status')
+    ], compute='_compute_sla_status', search='_search_sla_status', string='SLA Status')
     age_days = fields.Float(compute='_compute_age_days', string='Age (days)')
     rejection_reason = fields.Text(copy=False, tracking=True)
     change_request_reason = fields.Text(copy=False, tracking=True)
@@ -300,6 +301,40 @@ class OperationsRequest(models.Model):
                 request.sla_status = 'at_risk'
             else:
                 request.sla_status = 'on_track'
+
+    @api.model
+    def _search_sla_status(self, operator, value):
+        if operator not in ('=', 'in'):
+            return Domain.FALSE
+        values = [value] if operator == '=' else list(value)
+        now = fields.Datetime.now()
+        open_states = ['submitted', 'pending_approval', 'approved', 'in_fulfillment', 'blocked']
+        domains = []
+        for status in values:
+            if status == 'none':
+                domains.append(Domain.OR([
+                    [('submitted_at', '=', False)],
+                    [('due_date', '=', False)],
+                ]))
+            elif status == 'breached':
+                domains.append(Domain.AND([[('state', 'in', open_states)], [('due_date', '<', now)] ]))
+            elif status == 'at_risk':
+                domains.append(Domain.AND([
+                    [('state', 'in', open_states)],
+                    [('due_date', '>=', now)],
+                    [('due_date', '<=', fields.Datetime.to_string(fields.Datetime.to_datetime(now) + timedelta(hours=24)))],
+                ]))
+            elif status == 'on_track':
+                domains.append(Domain.AND([
+                    [('state', 'in', open_states)],
+                    [('due_date', '>', fields.Datetime.to_string(fields.Datetime.to_datetime(now) + timedelta(hours=24)))],
+                ]))
+            elif status in ('completed_on_time', 'completed_late'):
+                # Exact completion-vs-deadline comparison remains computed at
+                # read time; this search domain narrows candidates without
+                # using unsafe raw SQL.
+                domains.append([('state', 'in', ['fulfilled', 'closed']), ('due_date', '!=', False)])
+        return Domain.OR(domains) if domains else Domain.FALSE
 
     @api.depends('submitted_at', 'closed_at', 'fulfilled_at', 'state')
     def _compute_age_days(self):
@@ -886,7 +921,7 @@ class OperationsRequest(models.Model):
                 raise AccessError(_('You are not authorized to start fulfillment for this request.'))
             fulfillment = request._get_or_create_fulfillment()
             now = fields.Datetime.now()
-            fulfillment.sudo().write({
+            fulfillment.sudo().with_context(fulfillment_transition=True).write({
                 'state': 'in_progress',
                 'start_date': fulfillment.start_date or now,
             })
@@ -907,7 +942,7 @@ class OperationsRequest(models.Model):
             if not (request.fulfillment_owner_id == self.env.user or request._is_manager() or request._is_admin()):
                 raise AccessError(_('You are not authorized to block this request.'))
             fulfillment = request._get_or_create_fulfillment()
-            fulfillment.sudo().write({'state': 'blocked', 'block_reason': request.block_reason})
+            fulfillment.sudo().with_context(fulfillment_transition=True).write({'state': 'blocked', 'block_reason': request.block_reason})
             request._transition(
                 'blocked',
                 event_type='blocked',
@@ -924,7 +959,7 @@ class OperationsRequest(models.Model):
             if not (request.fulfillment_owner_id == self.env.user or request._is_manager() or request._is_admin()):
                 raise AccessError(_('You are not authorized to unblock this request.'))
             fulfillment = request._get_or_create_fulfillment()
-            fulfillment.sudo().write({'state': 'in_progress', 'block_reason': False})
+            fulfillment.sudo().with_context(fulfillment_transition=True).write({'state': 'in_progress', 'block_reason': False})
             request._transition(
                 'in_fulfillment',
                 {'block_reason': False},
@@ -942,7 +977,7 @@ class OperationsRequest(models.Model):
                 raise AccessError(_('You are not authorized to fulfill this request.'))
             fulfillment = request._get_or_create_fulfillment()
             now = fields.Datetime.now()
-            fulfillment.sudo().write({
+            fulfillment.sudo().with_context(fulfillment_transition=True).write({
                 'state': 'fulfilled',
                 'completion_date': now,
                 'completion_notes': request.completion_notes or False,

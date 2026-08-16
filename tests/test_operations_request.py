@@ -251,6 +251,31 @@ class TestOperationsRequest(TransactionCase):
         with self.assertRaises(AccessError):
             attachment.with_user(self.manager).read(['datas'])
 
+    def test_fulfillment_evidence_inherits_parent_confidentiality(self):
+        request = self._create_request(self.no_approval_type).with_user(self.admin)
+        request.confidentiality = 'restricted'
+        request.action_submit()
+        request.action_start_fulfillment()
+        fulfillment = request.fulfillment_ids
+        evidence = self.env['ir.attachment'].create({
+            'name': 'restricted-fulfillment-evidence.txt',
+            'datas': base64.b64encode(b'restricted fulfillment evidence'),
+        })
+        fulfillment.evidence_attachment_ids = [(4, evidence.id)]
+        self.assertEqual(evidence.sudo().operations_request_id, request)
+        manager_result = self.env['ir.attachment'].with_user(self.manager).search([('id', '=', evidence.id)])
+        requester_result = self.env['ir.attachment'].with_user(self.requester).search([('id', '=', evidence.id)])
+        self.assertFalse(manager_result)
+        self.assertEqual(requester_result, evidence.with_user(self.requester))
+
+    def test_fulfillment_state_requires_workflow_action(self):
+        request = self._create_request(self.no_approval_type).with_user(self.admin)
+        request.action_submit()
+        request.action_start_fulfillment()
+        fulfillment = request.fulfillment_ids.with_user(self.manager)
+        with self.assertRaises(UserError):
+            fulfillment.write({'state': 'fulfilled'})
+
     def test_request_changes_and_resubmit(self):
         request = self._create_request(self.approval_type).with_user(self.admin)
         request.action_submit()
