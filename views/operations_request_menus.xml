@@ -10,6 +10,7 @@
             <menuitem id="operations_request_menu_teams" name="Fulfillment Teams" action="operations_request_team_action" sequence="20"/>
             <menuitem id="operations_request_menu_workflows" name="Approval Workflows" action="operations_request_workflow_action" sequence="30"/>
             <menuitem id="operations_request_menu_delegations" name="Approval Delegations" action="operations_request_delegation_action" sequence="40"/>
+            <menuitem id="operations_request_menu_escalation_rules" name="SLA Escalation Rules" action="operations_request_escalation_rule_action" sequence="50"/>
         </menuitem>
     </menuitem>
 </odoo>

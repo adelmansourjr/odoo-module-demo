@@ -133,6 +133,7 @@ class OperationsRequest(models.Model):
     requester_manager_id = fields.Many2one('res.users', string='Requester Manager', domain=[('share', '=', False)])
     department_manager_id = fields.Many2one('res.users', string='Department Manager', domain=[('share', '=', False)])
     budget_owner_id = fields.Many2one('res.users', string='Budget Owner', domain=[('share', '=', False)])
+    owner_manager_id = fields.Many2one('res.users', string='Owner Manager', domain=[('share', '=', False)])
     approval_scope = fields.Char(string='Approval Scope', readonly=True, copy=False)
     fulfillment_owner_id = fields.Many2one(
         'res.users',
@@ -192,6 +193,13 @@ class OperationsRequest(models.Model):
     fulfilled_at = fields.Datetime(readonly=True, copy=False, tracking=True)
     closed_at = fields.Datetime(readonly=True, copy=False, tracking=True)
     due_date = fields.Datetime(string='SLA Due', readonly=True, copy=False, tracking=True)
+    first_decision_due_date = fields.Datetime(string='First Decision Due', readonly=True, copy=False, tracking=True)
+    approval_due_date = fields.Datetime(string='Approval Due', readonly=True, copy=False, tracking=True)
+    fulfillment_due_date = fields.Datetime(string='Fulfillment Due', readonly=True, copy=False, tracking=True)
+    sla_warning_sent = fields.Boolean(readonly=True, copy=False)
+    sla_breach_sent = fields.Boolean(readonly=True, copy=False)
+    sla_escalation_level = fields.Integer(readonly=True, copy=False)
+    last_sla_processed_at = fields.Datetime(readonly=True, copy=False)
     sla_status = fields.Selection([
         ('none', 'Not Started'),
         ('on_track', 'On Track'),
@@ -337,6 +345,143 @@ class OperationsRequest(models.Model):
             ('res_model', '=', self._name),
             ('res_id', '=', self.id),
         ])
+
+    def _plan_sla_deadline(self, start, hours):
+        self.ensure_one()
+        calendar = self.request_type_id.working_calendar_id
+        if calendar:
+            planned = calendar.plan_hours(hours, fields.Datetime.to_datetime(start), compute_leaves=True)
+            if planned:
+                return fields.Datetime.to_string(planned)
+        return fields.Datetime.to_string(fields.Datetime.to_datetime(start) + timedelta(hours=hours))
+
+    def _get_sla_dates(self, start):
+        self.ensure_one()
+        request_type = self.request_type_id
+        return {
+            'first_decision_due_date': self._plan_sla_deadline(start, request_type.first_decision_sla_hours),
+            'approval_due_date': self._plan_sla_deadline(start, request_type.approval_sla_hours),
+            'fulfillment_due_date': self._plan_sla_deadline(start, request_type.fulfillment_sla_hours),
+            'due_date': self._plan_sla_deadline(start, request_type.sla_hours),
+        }
+
+    def _sla_stage_deadline(self):
+        self.ensure_one()
+        if self.state == 'submitted':
+            return 'first_decision', self.first_decision_due_date or self.due_date
+        if self.state == 'pending_approval':
+            return 'approval', self.approval_due_date or self.due_date
+        if self.state in ('approved', 'in_fulfillment', 'blocked'):
+            return 'fulfillment', self.fulfillment_due_date or self.due_date
+        return 'completion', self.due_date
+
+    def _sla_recipients(self):
+        self.ensure_one()
+        if self.state in ('submitted', 'pending_approval'):
+            recipients = self.pending_approver_ids or self.approver_id
+        else:
+            recipients = self.fulfillment_owner_id or self.request_type_id.owner_id
+        return recipients.filtered(lambda user: user.active and not user.share)
+
+    def _escalation_recipient(self, level):
+        self.ensure_one()
+        if level == 'owner':
+            return self.fulfillment_owner_id or self.approver_id or self.request_type_id.owner_id
+        if level == 'owner_manager':
+            return self.owner_manager_id
+        if level == 'department_manager':
+            return self.department_manager_id
+        if level == 'operations_admin':
+            return self.env['res.users'].search([
+                ('groups_id', 'in', self.env.ref('operations_request_hub.group_request_admin').id),
+                ('share', '=', False),
+                ('company_ids', 'in', self.company_id.id),
+            ], order='id', limit=1)
+        return self.env['res.users']
+
+    def _schedule_sla_event(self, event_key, summary, reason, recipients):
+        self.ensure_one()
+        Audit = self.env['operations.request.audit.event'].sudo()
+        if Audit.search_count([('event_key', '=', event_key)]):
+            return False
+        recipients = recipients.filtered(lambda user: user.active and not user.share)
+        for recipient in recipients:
+            self.sudo().activity_schedule(
+                act_type_xmlid='mail.mail_activity_data_todo',
+                date_deadline=fields.Date.context_today(self),
+                summary=summary,
+                note=reason,
+                user_id=recipient.id,
+            )
+        self._create_audit_event(
+            'sla_escalated', source='cron', reason=reason,
+            event_key=event_key, new_state=self.state,
+        )
+        return True
+
+    def _process_sla(self, now=False):
+        self.ensure_one()
+        now = now or fields.Datetime.now()
+        stage, deadline = self._sla_stage_deadline()
+        if not deadline or self.state in self.TERMINAL_STATES:
+            return
+        now_dt = fields.Datetime.to_datetime(now)
+        deadline_dt = fields.Datetime.to_datetime(deadline)
+        warning_hours = self.request_type_id.sla_warning_hours
+        warning_deadline = deadline_dt - timedelta(hours=warning_hours)
+        version_key = self.request_version
+        recipients = self._sla_recipients()
+        if now_dt >= deadline_dt:
+            self._schedule_sla_event(
+                'sla:breach:%s:%s:%s' % (self.id, version_key, stage),
+                _('SLA breached: %s') % self.display_name,
+                _('The %s SLA deadline was missed.') % stage,
+                recipients,
+            )
+            self.sudo().write({'sla_breach_sent': True})
+        elif now_dt >= warning_deadline:
+            self._schedule_sla_event(
+                'sla:warning:%s:%s:%s' % (self.id, version_key, stage),
+                _('SLA warning: %s') % self.display_name,
+                _('The %s SLA deadline is approaching.') % stage,
+                recipients,
+            )
+            self.sudo().write({'sla_warning_sent': True})
+
+        rules = self.env['operations.request.escalation.rule'].sudo().search([
+            ('active', '=', True),
+            ('company_id', '=', self.company_id.id),
+            ('stage', '=', stage),
+            '|', ('request_type_id', '=', False), ('request_type_id', '=', self.request_type_id.id),
+        ], order='sequence, id')
+        for rule in rules:
+            threshold = timedelta(hours=rule.threshold_hours)
+            if rule.threshold_type == 'before_deadline':
+                triggered = now_dt < deadline_dt and now_dt >= deadline_dt - threshold
+            else:
+                triggered = now_dt >= deadline_dt + threshold
+            if not triggered:
+                continue
+            recipient = self._escalation_recipient(rule.escalation_level)
+            self._schedule_sla_event(
+                'sla:rule:%s:%s:%s:%s' % (self.id, version_key, rule.id, stage),
+                _('SLA escalation: %s') % self.display_name,
+                _('Escalation rule "%s" triggered for the %s SLA.') % (rule.name, stage),
+                recipient,
+            )
+            self.sudo().write({'sla_escalation_level': max(self.sla_escalation_level, rule.sequence)})
+        self.sudo().write({'last_sla_processed_at': now})
+
+    @api.model
+    def cron_process_slas(self):
+        requests = self.sudo().search([
+            ('submitted_at', '!=', False),
+            ('state', 'not in', list(self.TERMINAL_STATES)),
+        ])
+        now = fields.Datetime.now()
+        for request in requests:
+            request._process_sla(now=now)
+        return True
 
     def _is_admin(self):
         return self.env.user.has_group('operations_request_hub.group_request_admin')
@@ -603,9 +748,9 @@ class OperationsRequest(models.Model):
             now = fields.Datetime.now()
             values = {
                 'submitted_at': now,
-                'due_date': now + timedelta(hours=request_type.sla_hours),
                 'change_request_reason': False,
             }
+            values.update(request._get_sla_dates(now))
             if request_type.approval_required:
                 if request.workflow_id:
                     request._initialize_workflow_approval()
@@ -626,6 +771,7 @@ class OperationsRequest(models.Model):
                     'state': 'approved',
                     'approved_at': now,
                     'fulfillment_owner_id': request.fulfillment_owner_id.id or self.env.user.id,
+                    'fulfillment_due_date': request._plan_sla_deadline(now, request_type.fulfillment_sla_hours),
                 })
                 request._transition(
                     'approved',
@@ -667,6 +813,7 @@ class OperationsRequest(models.Model):
                     {
                         'approved_at': fields.Datetime.now(),
                         'fulfillment_owner_id': request.fulfillment_owner_id.id or self.env.user.id,
+                        'fulfillment_due_date': request._plan_sla_deadline(fields.Datetime.now(), request.request_type_id.fulfillment_sla_hours),
                         'reapproval_required': False,
                         'reapproval_reason': False,
                     },

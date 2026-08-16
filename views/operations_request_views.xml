@@ -68,6 +68,9 @@
                             <field name="request_version" readonly="1"/>
                             <field name="request_attachment_count" readonly="1"/>
                             <field name="due_date" readonly="1"/>
+                            <field name="first_decision_due_date" readonly="1"/>
+                            <field name="approval_due_date" readonly="1"/>
+                            <field name="fulfillment_due_date" readonly="1"/>
                             <field name="sla_status" widget="badge" readonly="1"/>
                             <field name="age_days" readonly="1"/>
                             <field name="reapproval_required" readonly="1"/>
@@ -155,6 +158,7 @@
                                 <field name="approved_at" readonly="1"/>
                                 <field name="fulfilled_at" readonly="1"/>
                                 <field name="closed_at" readonly="1"/>
+                                <field name="last_sla_processed_at" readonly="1"/>
                             </group>
                         </page>
                     </notebook>

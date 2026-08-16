@@ -18,6 +18,7 @@ class TestOperationsRequest(TransactionCase):
         cls.Workflow = cls.env['operations.request.workflow']
         cls.WorkflowStep = cls.env['operations.request.workflow.step']
         cls.Delegation = cls.env['operations.request.delegation']
+        cls.EscalationRule = cls.env['operations.request.escalation.rule']
         cls.admin = cls.env.ref('base.user_admin')
         cls.requester = new_test_user(
             cls.env,
@@ -162,6 +163,40 @@ class TestOperationsRequest(TransactionCase):
         self.assertEqual(request.state, 'approved')
         self.assertEqual(request.approval_ids.approver_id, self.admin)
         self.assertEqual(request.approval_ids.acting_user_id, delegate)
+
+    def test_submission_calculates_sla_milestones(self):
+        request_type = self.no_approval_type
+        request_type.working_calendar_id = self.env.company.resource_calendar_id
+        request = self._create_request(request_type)
+        request.action_submit()
+        self.assertTrue(request.first_decision_due_date)
+        self.assertTrue(request.approval_due_date)
+        self.assertTrue(request.fulfillment_due_date)
+        self.assertTrue(request.due_date)
+        self.assertLessEqual(request.first_decision_due_date, request.due_date)
+
+    def test_sla_cron_escalates_once_per_request_version_and_rule(self):
+        request = self._create_request(self.no_approval_type)
+        request.action_submit()
+        request.sudo().write({
+            'fulfillment_due_date': fields.Datetime.subtract(fields.Datetime.now(), hours=1),
+            'due_date': fields.Datetime.subtract(fields.Datetime.now(), hours=1),
+        })
+        self.EscalationRule.create({
+            'name': 'Immediate fulfillment escalation',
+            'stage': 'fulfillment',
+            'threshold_type': 'after_breach',
+            'threshold_hours': 0,
+            'escalation_level': 'owner',
+        })
+        request.cron_process_slas()
+        first_event_count = len(request.audit_event_ids.filtered(lambda event: event.event_type == 'sla_escalated'))
+        first_activity_count = len(request.activity_search(['mail.mail_activity_data_todo']))
+        request.cron_process_slas()
+        self.assertEqual(first_event_count, 2)
+        self.assertEqual(len(request.audit_event_ids.filtered(lambda event: event.event_type == 'sla_escalated')), first_event_count)
+        self.assertEqual(len(request.activity_search(['mail.mail_activity_data_todo'])), first_activity_count)
+        self.assertTrue(request.sla_breach_sent)
 
     def test_request_changes_and_resubmit(self):
         request = self._create_request(self.approval_type).with_user(self.admin)

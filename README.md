@@ -12,9 +12,12 @@ This repository contains the custom addon only. It is loaded by the adjacent Odo
 
 ## Current status
 
-Phase 2 is complete: the PRD and scaffold assessment is documented, the core data model is implemented, separate approval/fulfillment records are wired into the existing actions, and the feature branch is ready for workflow configuration work.
+Phases 1–5 are complete: the PRD and scaffold assessment is documented, the core data model is implemented, workflow transitions and immutable audit events are enforced, approval workflows support ordered steps and delegation, and calendar-aware SLA processing/escalation is scheduled and idempotent.
 
 Implementation follows the PRD's staged order. Release 1 focuses on the core internal workflow foundation; portal, mobile, AI, and other deferred capabilities are not part of the initial build.
 
 - Phase 1 assessment: [`docs/PHASE_1_ASSESSMENT.md`](docs/PHASE_1_ASSESSMENT.md)
 - Phase 2 implementation notes: [`docs/PHASE_2_IMPLEMENTATION.md`](docs/PHASE_2_IMPLEMENTATION.md)
+- Phase 3 implementation notes: [`docs/PHASE_3_IMPLEMENTATION.md`](docs/PHASE_3_IMPLEMENTATION.md)
+- Phase 4 implementation notes: [`docs/PHASE_4_IMPLEMENTATION.md`](docs/PHASE_4_IMPLEMENTATION.md)
+- Phase 5 implementation notes: [`docs/PHASE_5_IMPLEMENTATION.md`](docs/PHASE_5_IMPLEMENTATION.md)

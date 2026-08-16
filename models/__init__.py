@@ -5,4 +5,5 @@ from . import request_fulfillment
 from . import request_audit
 from . import request_workflow
 from . import request_delegation
+from . import request_escalation
 from . import request

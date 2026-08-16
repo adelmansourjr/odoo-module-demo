@@ -6,11 +6,12 @@
     'description': 'Configurable internal request intake, approval, fulfillment, SLA visibility, and audit history.',
     'author': 'Operations Product Team',
     'license': 'LGPL-3',
-    'depends': ['base', 'mail', 'web'],
+    'depends': ['base', 'mail', 'resource', 'web'],
     'data': [
         'security/operations_request_security.xml',
         'security/ir.model.access.csv',
         'data/operations_request_data.xml',
+        'data/operations_request_cron.xml',
         'views/operations_request_workflow_views.xml',
         'views/operations_request_type_views.xml',
         'views/operations_request_team_views.xml',
