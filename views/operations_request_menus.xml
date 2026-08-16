@@ -8,6 +8,8 @@
         <menuitem id="operations_request_menu_configuration" name="Configuration" sequence="90" groups="operations_request_hub.group_request_admin">
             <menuitem id="operations_request_menu_request_types" name="Request Types" action="operations_request_type_action" sequence="10"/>
             <menuitem id="operations_request_menu_teams" name="Fulfillment Teams" action="operations_request_team_action" sequence="20"/>
+            <menuitem id="operations_request_menu_workflows" name="Approval Workflows" action="operations_request_workflow_action" sequence="30"/>
+            <menuitem id="operations_request_menu_delegations" name="Approval Delegations" action="operations_request_delegation_action" sequence="40"/>
         </menuitem>
     </menuitem>
 </odoo>

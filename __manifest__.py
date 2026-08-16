@@ -11,6 +11,7 @@
         'security/operations_request_security.xml',
         'security/ir.model.access.csv',
         'data/operations_request_data.xml',
+        'views/operations_request_workflow_views.xml',
         'views/operations_request_type_views.xml',
         'views/operations_request_team_views.xml',
         'views/operations_request_views.xml',

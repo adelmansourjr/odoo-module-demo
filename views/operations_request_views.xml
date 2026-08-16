@@ -77,6 +77,10 @@
                     <group string="Ownership">
                         <group>
                             <field name="approver_id" readonly="1"/>
+                            <field name="workflow_id" readonly="1"/>
+                            <field name="workflow_version" readonly="1" invisible="not workflow_id"/>
+                            <field name="current_workflow_step_id" readonly="1" invisible="not workflow_id"/>
+                            <field name="pending_approver_ids" widget="many2many_tags" readonly="1" invisible="not workflow_id"/>
                             <field name="approved_at" readonly="1"/>
                         </group>
                         <group>

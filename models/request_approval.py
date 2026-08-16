@@ -20,6 +20,13 @@ class OperationsRequestApproval(models.Model):
         default='Default Approval',
         copy=False,
     )
+    workflow_step_id = fields.Many2one(
+        'operations.request.workflow.step',
+        string='Workflow Step Record',
+        readonly=True,
+        ondelete='restrict',
+        index=True,
+    )
     approver_id = fields.Many2one(
         'res.users',
         string='Accountable Approver',

@@ -115,6 +115,25 @@ class OperationsRequest(models.Model):
         tracking=True,
         domain=[('share', '=', False)],
     )
+    workflow_id = fields.Many2one(
+        'operations.request.workflow', string='Approval Workflow', readonly=True,
+        copy=False, ondelete='restrict', check_company=True,
+    )
+    workflow_version = fields.Integer(readonly=True, copy=False)
+    current_workflow_step_id = fields.Many2one(
+        'operations.request.workflow.step', string='Current Approval Step',
+        readonly=True, copy=False, ondelete='restrict',
+    )
+    current_approval_sequence = fields.Integer(readonly=True, copy=False)
+    pending_approver_ids = fields.Many2many(
+        'res.users', 'operations_request_pending_approver_rel',
+        'request_id', 'user_id', string='Pending Approvers', readonly=True,
+        copy=False,
+    )
+    requester_manager_id = fields.Many2one('res.users', string='Requester Manager', domain=[('share', '=', False)])
+    department_manager_id = fields.Many2one('res.users', string='Department Manager', domain=[('share', '=', False)])
+    budget_owner_id = fields.Many2one('res.users', string='Budget Owner', domain=[('share', '=', False)])
+    approval_scope = fields.Char(string='Approval Scope', readonly=True, copy=False)
     fulfillment_owner_id = fields.Many2one(
         'res.users',
         string='Fulfillment Owner',
@@ -206,6 +225,7 @@ class OperationsRequest(models.Model):
                 if request_type.company_id != request_company and not self.env.user.has_group('base.group_system'):
                     raise ValidationError(_('The request type must belong to the selected company.'))
                 vals.setdefault('approver_id', request_type.approver_id.id)
+                vals.setdefault('workflow_id', request_type.workflow_id.id)
                 vals.setdefault('operational_team_id', request_type.fulfillment_team_id.id)
                 vals.setdefault('fulfillment_owner_id', request_type.fulfillment_owner_id.id)
                 vals.setdefault('fulfillment_team_id', request_type.fulfillment_team_id.id)
@@ -239,6 +259,7 @@ class OperationsRequest(models.Model):
             self.fulfillment_owner_id = self.request_type_id.fulfillment_owner_id
             self.fulfillment_team_id = self.request_type_id.fulfillment_team_id
             self.fulfillment_team = self.request_type_id.fulfillment_team
+            self.workflow_id = self.request_type_id.workflow_id
 
     @api.depends('message_ids.attachment_ids')
     def _compute_attachment_count(self):
@@ -329,7 +350,11 @@ class OperationsRequest(models.Model):
             raise UserError(_('Archived requests cannot be changed.'))
 
     def _post_transition(self, message):
-        self.message_post(body=message)
+        # Transition authorization is explicit in each action. Chatter
+        # creation is performed with elevated technical rights so a valid
+        # delegate can leave the same auditable notification as the original
+        # approver.
+        self.sudo().message_post(body=message)
 
     def _create_audit_event(self, event_type, source='user', old_state=False,
                             new_state=False, reason=False, field_name=False,
@@ -363,7 +388,10 @@ class OperationsRequest(models.Model):
         old_state = self.state
         write_values = dict(values or {})
         write_values['state'] = new_state
-        self.with_context(allow_transition_write=True).write(write_values)
+        # Action methods perform the business authorization checks above. The
+        # actual state write also needs to work for a valid delegate who may
+        # not have the ordinary approver ACL.
+        self.sudo().with_context(allow_transition_write=True).write(write_values)
         self._create_audit_event(
             event_type,
             old_state=old_state,
@@ -382,7 +410,7 @@ class OperationsRequest(models.Model):
                 continue
             old_state = request.state
             request.request_version += 1
-            request.with_context(
+            request.sudo().with_context(
                 allow_transition_write=True,
                 skip_material_reapproval=True,
             ).write({
@@ -418,18 +446,131 @@ class OperationsRequest(models.Model):
 
     def _create_approval_record(self, decision, comment=False):
         self.ensure_one()
-        accountable_approver = self.approver_id or self.request_type_id.owner_id
+        accountable_approver = self._approval_accountable_user()
+        step = self.current_workflow_step_id
         return self.env['operations.request.approval'].sudo().create({
             'request_id': self.id,
-            'workflow_step': 'Default Approval',
+            'workflow_step': step.name if step else 'Default Approval',
+            'workflow_step_id': step.id if step else False,
             'approver_id': accountable_approver.id,
             'acting_user_id': self.env.user.id,
             'decision': decision,
             'decision_comment': comment or False,
             'decision_at': fields.Datetime.now(),
-            'approval_sequence': 10,
+            'approval_sequence': self.current_approval_sequence or 10,
             'request_version': self.request_version,
         })
+
+    def _approval_accountable_user(self):
+        self.ensure_one()
+        pending = self.pending_approver_ids
+        if pending:
+            if self.env.user in pending:
+                return self.env.user
+            delegation_model = self.env['operations.request.delegation']
+            for approver in pending:
+                if delegation_model.find_for(approver, self).delegate_id == self.env.user:
+                    return approver
+        return self.approver_id or self.request_type_id.owner_id or self.env.user
+
+    def _is_authorized_approver(self):
+        self.ensure_one()
+        if self._is_admin():
+            return True
+        if self.env.user in self.pending_approver_ids or self.approver_id == self.env.user:
+            return True
+        return bool(self.env['operations.request.delegation'].find_for(self.approver_id, self))
+
+    def _workflow_steps(self):
+        return self.workflow_id._ordered_steps() if self.workflow_id else self.env['operations.request.workflow.step']
+
+    def _initialize_workflow_approval(self):
+        self.ensure_one()
+        workflow = self.workflow_id
+        if not workflow or not workflow.active:
+            raise ValidationError(_('The configured approval workflow is not active.'))
+        steps = workflow._ordered_steps()
+        for step in steps:
+            approvers = step.resolve_approvers(self)
+            if not approvers:
+                if step.required:
+                    raise ValidationError(_('No approver could be resolved for workflow step "%s".') % step.name)
+                continue
+            if self.request_type_id.prevent_self_approval and self.requester_id in approvers:
+                raise ValidationError(_('Self-approval is not allowed for workflow step "%s".') % step.name)
+            pending = approvers if step.approval_mode == 'parallel' else approvers[:1]
+            self.sudo().with_context(allow_transition_write=True).write({
+                'workflow_version': workflow.version,
+                'current_workflow_step_id': step.id,
+                'current_approval_sequence': step.sequence,
+                'approval_scope': step.name,
+                'pending_approver_ids': [(6, 0, pending.ids)],
+                'approver_id': pending[0].id,
+            })
+            return step
+        raise ValidationError(_('The approval workflow has no resolvable required steps.'))
+
+    def _advance_workflow_after_approval(self):
+        self.ensure_one()
+        step = self.current_workflow_step_id
+        if not step:
+            return False
+        approvals = self.approval_ids.filtered(
+            lambda approval: approval.request_version == self.request_version
+            and approval.workflow_step_id == step
+            and approval.decision == 'approved'
+        )
+        approvers = step.resolve_approvers(self)
+        approved_ids = set(approvals.mapped('approver_id').ids)
+        if step.completion_rule == 'all' and not set(approvers.ids).issubset(approved_ids):
+            remaining = approvers - approvals.mapped('approver_id')
+            self.sudo().with_context(allow_transition_write=True).write({
+                'pending_approver_ids': [(6, 0, remaining.ids)],
+                'approver_id': remaining[:1].id if remaining else False,
+            })
+            return False
+        if step.completion_rule == 'any' and not approved_ids:
+            return False
+        if step.completion_rule == 'quorum' and len(approved_ids) < step.quorum:
+            remaining = approvers - approvals.mapped('approver_id')
+            self.sudo().with_context(allow_transition_write=True).write({
+                'pending_approver_ids': [(6, 0, remaining.ids)],
+                'approver_id': remaining[:1].id if remaining else False,
+            })
+            return False
+        steps = self._workflow_steps()
+        next_steps = steps.filtered(lambda candidate: candidate.sequence > step.sequence)
+        for next_step in next_steps:
+            next_approvers = next_step.resolve_approvers(self)
+            if not next_approvers:
+                if next_step.required:
+                    raise ValidationError(_('No approver could be resolved for workflow step "%s".') % next_step.name)
+                continue
+            pending = next_approvers if next_step.approval_mode == 'parallel' else next_approvers[:1]
+            self.sudo().with_context(allow_transition_write=True).write({
+                'current_workflow_step_id': next_step.id,
+                'current_approval_sequence': next_step.sequence,
+                'approval_scope': next_step.name,
+                'pending_approver_ids': [(6, 0, pending.ids)],
+                'approver_id': pending[0].id,
+            })
+            self._post_transition(_('Approval step completed. Next step: %s.') % next_step.name)
+            return True
+        return self._transition(
+            'approved',
+            {
+                'approved_at': fields.Datetime.now(),
+                'fulfillment_owner_id': self.fulfillment_owner_id.id or self.env.user.id,
+                'pending_approver_ids': [(5, 0, 0)],
+                'approver_id': False,
+                'current_workflow_step_id': False,
+                'approval_scope': False,
+                'reapproval_required': False,
+                'reapproval_reason': False,
+            },
+            event_type='approved',
+            message=_('All approval workflow steps completed.'),
+        )
 
     def _get_or_create_fulfillment(self):
         self.ensure_one()
@@ -466,10 +607,13 @@ class OperationsRequest(models.Model):
                 'change_request_reason': False,
             }
             if request_type.approval_required:
-                if not request.approver_id:
-                    raise ValidationError(_('No approver is configured for this request type.'))
-                if request_type.prevent_self_approval and request.approver_id == request.requester_id:
-                    raise ValidationError(_('Self-approval is not allowed for this request.'))
+                if request.workflow_id:
+                    request._initialize_workflow_approval()
+                else:
+                    if not request.approver_id:
+                        raise ValidationError(_('No approver is configured for this request type.'))
+                    if request_type.prevent_self_approval and request.approver_id == request.requester_id:
+                        raise ValidationError(_('Self-approval is not allowed for this request.'))
                 values['state'] = 'pending_approval'
                 request._transition(
                     'pending_approval',
@@ -497,23 +641,39 @@ class OperationsRequest(models.Model):
             request._ensure_single()
             if request.state != 'pending_approval':
                 raise UserError(_('Only requests awaiting approval can be approved.'))
-            if not (request.approver_id == self.env.user or request._is_admin()):
+            if not request._is_authorized_approver():
                 raise AccessError(_('You are not the current approver for this request.'))
             if request.request_type_id.prevent_self_approval and request.requester_id == self.env.user:
                 raise ValidationError(_('Self-approval is not allowed for this request.'))
-            request._transition(
-                'approved',
-                {
-                    'approved_at': fields.Datetime.now(),
-                    'fulfillment_owner_id': request.fulfillment_owner_id.id or self.env.user.id,
-                    'reapproval_required': False,
-                    'reapproval_reason': False,
-                },
-                event_type='approved',
-                message=_('Request approved by %s.') % self.env.user.name,
-                reason=request.approval_comment,
-            )
+            accountable = request._approval_accountable_user()
+            if request.approval_ids.filtered(lambda approval:
+                    approval.request_version == request.request_version
+                    and approval.approver_id == accountable
+                    and approval.workflow_step_id == request.current_workflow_step_id
+                    and approval.decision == 'approved'):
+                raise UserError(_('You have already approved the current workflow step.'))
             request._create_approval_record('approved', request.approval_comment)
+            if request.workflow_id:
+                if not request._advance_workflow_after_approval():
+                    request._create_audit_event(
+                        'approved', old_state=request.state, new_state=request.state,
+                        reason=request.approval_comment,
+                        workflow_step=request.approval_scope,
+                    )
+                    request._post_transition(_('Approval recorded by %s.') % self.env.user.name)
+            else:
+                request._transition(
+                    'approved',
+                    {
+                        'approved_at': fields.Datetime.now(),
+                        'fulfillment_owner_id': request.fulfillment_owner_id.id or self.env.user.id,
+                        'reapproval_required': False,
+                        'reapproval_reason': False,
+                    },
+                    event_type='approved',
+                    message=_('Request approved by %s.') % self.env.user.name,
+                    reason=request.approval_comment,
+                )
         return True
 
     def action_reject(self):
@@ -521,7 +681,7 @@ class OperationsRequest(models.Model):
             request._ensure_single()
             if request.state not in ('submitted', 'pending_approval'):
                 raise UserError(_('Only submitted requests can be rejected.'))
-            if not (request.approver_id == self.env.user or request._is_admin()):
+            if not request._is_authorized_approver():
                 raise AccessError(_('You are not authorized to reject this request.'))
             if not request.rejection_reason:
                 raise ValidationError(_('A rejection reason is required.'))
@@ -539,7 +699,7 @@ class OperationsRequest(models.Model):
             request._ensure_single()
             if request.state != 'pending_approval':
                 raise UserError(_('Only requests awaiting approval can be returned for changes.'))
-            if not (request.approver_id == self.env.user or request._is_admin()):
+            if not request._is_authorized_approver():
                 raise AccessError(_('You are not authorized to request changes on this request.'))
             if not request.change_request_reason:
                 raise ValidationError(_('A reason is required when requesting changes.'))
@@ -557,6 +717,8 @@ class OperationsRequest(models.Model):
             request._ensure_single()
             if request.state not in ('changes_requested', 'reopened'):
                 raise UserError(_('Only requests with requested changes can be resubmitted.'))
+            if request.workflow_id:
+                request._initialize_workflow_approval()
             request._transition(
                 'pending_approval',
                 {

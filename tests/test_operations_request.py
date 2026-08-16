@@ -1,5 +1,7 @@
 import base64
+from datetime import timedelta
 
+from odoo import fields
 from odoo.exceptions import ValidationError
 from odoo.exceptions import UserError
 from odoo.tests.common import TransactionCase, new_test_user
@@ -13,6 +15,9 @@ class TestOperationsRequest(TransactionCase):
         cls.Request = cls.env['operations.request']
         cls.RequestType = cls.env['operations.request.type']
         cls.RequestTeam = cls.env['operations.request.team']
+        cls.Workflow = cls.env['operations.request.workflow']
+        cls.WorkflowStep = cls.env['operations.request.workflow.step']
+        cls.Delegation = cls.env['operations.request.delegation']
         cls.admin = cls.env.ref('base.user_admin')
         cls.requester = new_test_user(
             cls.env,
@@ -94,6 +99,69 @@ class TestOperationsRequest(TransactionCase):
         self.assertEqual(request.fulfillment_ids.state, 'fulfilled')
         request.action_close()
         self.assertEqual(request.state, 'closed')
+
+    def test_versioned_sequential_workflow_advances_one_step_at_a_time(self):
+        workflow = self.Workflow.create({
+            'name': 'Two-step test workflow',
+            'code': 'TEST_TWO_STEP',
+            'version': 1,
+        })
+        self.WorkflowStep.create({
+            'workflow_id': workflow.id,
+            'sequence': 10,
+            'name': 'Operations Review',
+            'approver_type': 'fixed_user',
+            'fixed_approver_id': self.admin.id,
+        })
+        self.WorkflowStep.create({
+            'workflow_id': workflow.id,
+            'sequence': 20,
+            'name': 'Final Review',
+            'approver_type': 'fixed_user',
+            'fixed_approver_id': self.admin.id,
+        })
+        request_type = self.RequestType.create({
+            'name': 'Two-step Request',
+            'code': 'TEST_TWO_STEP_REQUEST',
+            'approval_required': True,
+            'workflow_id': workflow.id,
+            'owner_id': self.admin.id,
+            'fulfillment_owner_id': self.admin.id,
+            'fulfillment_team_id': self.team.id,
+            'sla_hours': 24,
+        })
+        request = self._create_request(request_type).with_user(self.admin)
+        request.action_submit()
+        self.assertEqual(request.state, 'pending_approval')
+        self.assertEqual(request.current_workflow_step_id.name, 'Operations Review')
+        request.action_approve()
+        self.assertEqual(request.state, 'pending_approval')
+        self.assertEqual(request.current_workflow_step_id.name, 'Final Review')
+        request.action_approve()
+        self.assertEqual(request.state, 'approved')
+        self.assertEqual(request.approval_ids.mapped('workflow_step'), ['Operations Review', 'Final Review'])
+
+    def test_time_bounded_delegation_preserves_accountability(self):
+        delegate = new_test_user(
+            self.env,
+            login='operations-test-delegate',
+            name='Operations Test Delegate',
+            groups='base.group_user',
+        )
+        now = fields.Datetime.now()
+        self.Delegation.create({
+            'original_approver_id': self.admin.id,
+            'delegate_id': delegate.id,
+            'valid_from': now,
+            'valid_until': now + timedelta(hours=2),
+            'reason': 'Scheduled leave coverage.',
+        })
+        request = self._create_request(self.approval_type).with_user(self.admin)
+        request.action_submit()
+        request.sudo().with_user(delegate).action_approve()
+        self.assertEqual(request.state, 'approved')
+        self.assertEqual(request.approval_ids.approver_id, self.admin)
+        self.assertEqual(request.approval_ids.acting_user_id, delegate)
 
     def test_request_changes_and_resubmit(self):
         request = self._create_request(self.approval_type).with_user(self.admin)

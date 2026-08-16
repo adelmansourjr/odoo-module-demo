@@ -41,6 +41,13 @@ class OperationsRequestType(models.Model):
         domain=[('share', '=', False)],
         help='Default user responsible for approving requests of this type.',
     )
+    workflow_id = fields.Many2one(
+        'operations.request.workflow',
+        string='Approval Workflow',
+        domain="[('active', '=', True), ('company_id', '=', company_id)]",
+        ondelete='restrict',
+        check_company=True,
+    )
     fulfillment_owner_id = fields.Many2one(
         'res.users',
         string='Default Fulfillment Owner',
@@ -100,7 +107,7 @@ class OperationsRequestType(models.Model):
     @api.constrains('approver_id', 'approval_required')
     def _check_approval_configuration(self):
         for request_type in self:
-            if request_type.approval_required and not request_type.approver_id:
+            if request_type.approval_required and not request_type.approver_id and not request_type.workflow_id:
                 raise ValidationError(
-                    'An approver is required when approval is enabled for a request type.'
+                    'An approver or approval workflow is required when approval is enabled for a request type.'
                 )

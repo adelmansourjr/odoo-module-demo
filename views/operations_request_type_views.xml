@@ -12,6 +12,7 @@
                 <field name="category"/>
                 <field name="owner_id" optional="show"/>
                 <field name="approval_required"/>
+                <field name="workflow_id" optional="show"/>
                 <field name="approver_id" optional="show"/>
                 <field name="fulfillment_team_id" optional="show"/>
                 <field name="sla_hours"/>
@@ -45,7 +46,8 @@
                             <field name="owner_id"/>
                             <field name="approval_required"/>
                             <field name="prevent_self_approval" invisible="not approval_required"/>
-                            <field name="approver_id" invisible="not approval_required" required="approval_required"/>
+                            <field name="workflow_id" invisible="not approval_required"/>
+                            <field name="approver_id" invisible="not approval_required or workflow_id" required="approval_required and not workflow_id"/>
                             <field name="sla_hours"/>
                             <field name="attachment_required"/>
                             <field name="requester_confirmation_required"/>
