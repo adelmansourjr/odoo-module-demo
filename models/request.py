@@ -11,8 +11,27 @@ class OperationsRequest(models.Model):
     _inherit = ['mail.thread', 'mail.activity.mixin']
     _order = 'priority desc, create_date desc, id desc'
 
-    DRAFT_STATES = ('draft', 'changes_requested')
+    DRAFT_STATES = ('draft', 'changes_requested', 'reopened')
     TERMINAL_STATES = ('rejected', 'cancelled', 'closed')
+    MATERIAL_FIELDS = frozenset({
+        'title', 'request_type_id', 'requester_id', 'department',
+        'confidentiality', 'amount', 'requested_by_date', 'description',
+        'business_justification', 'approval_comment',
+    })
+    ALLOWED_TRANSITIONS = {
+        'draft': {'pending_approval', 'approved', 'cancelled'},
+        'submitted': {'pending_approval', 'approved', 'rejected', 'cancelled'},
+        'pending_approval': {'approved', 'rejected', 'changes_requested', 'cancelled'},
+        'changes_requested': {'pending_approval', 'cancelled'},
+        'approved': {'in_fulfillment', 'pending_approval', 'cancelled'},
+        'in_fulfillment': {'blocked', 'fulfilled', 'pending_approval', 'cancelled'},
+        'blocked': {'in_fulfillment', 'pending_approval', 'cancelled'},
+        'fulfilled': {'closed', 'pending_approval'},
+        'closed': {'reopened'},
+        'reopened': {'pending_approval', 'cancelled'},
+        'rejected': set(),
+        'cancelled': set(),
+    }
 
     name = fields.Char(
         string='Reference',
@@ -77,6 +96,7 @@ class OperationsRequest(models.Model):
         ('blocked', 'Blocked'),
         ('fulfilled', 'Fulfilled'),
         ('closed', 'Closed'),
+        ('reopened', 'Reopened'),
         ('rejected', 'Rejected'),
         ('cancelled', 'Cancelled'),
     ], default='draft', required=True, tracking=True, index=True)
@@ -130,6 +150,13 @@ class OperationsRequest(models.Model):
         readonly=True,
         copy=False,
     )
+    audit_event_ids = fields.One2many(
+        'operations.request.audit.event',
+        'request_id',
+        string='Audit Events',
+        readonly=True,
+        copy=False,
+    )
     fulfillment_ids = fields.One2many(
         'operations.request.fulfillment',
         'request_id',
@@ -160,6 +187,8 @@ class OperationsRequest(models.Model):
     block_reason = fields.Text(copy=False, tracking=True)
     cancellation_reason = fields.Text(copy=False, tracking=True)
     completion_notes = fields.Text(copy=False, tracking=True)
+    reapproval_required = fields.Boolean(readonly=True, copy=False, tracking=True)
+    reapproval_reason = fields.Text(readonly=True, copy=False, tracking=True)
     active = fields.Boolean(default=True)
 
     @api.model_create_multi
@@ -181,7 +210,26 @@ class OperationsRequest(models.Model):
                 vals.setdefault('fulfillment_owner_id', request_type.fulfillment_owner_id.id)
                 vals.setdefault('fulfillment_team_id', request_type.fulfillment_team_id.id)
                 vals.setdefault('fulfillment_team', request_type.fulfillment_team)
-        return super().create(vals_list)
+        requests = super().create(vals_list)
+        for request in requests:
+            request._create_audit_event('created', source='system')
+        return requests
+
+    def write(self, vals):
+        """Protect workflow-owned data and force reapproval for material edits."""
+        material_fields = self.MATERIAL_FIELDS.intersection(vals)
+        if material_fields and not self.env.context.get('allow_transition_write'):
+            for request in self:
+                if request.state not in self.DRAFT_STATES and not request._is_admin():
+                    raise UserError(_(
+                        'Request data cannot be edited after submission. '
+                        'Return the request for changes before editing it.'
+                    ))
+
+        result = super().write(vals)
+        if material_fields and not self.env.context.get('skip_material_reapproval'):
+            self._handle_material_change(material_fields)
+        return result
 
     @api.onchange('request_type_id')
     def _onchange_request_type_id(self):
@@ -283,6 +331,91 @@ class OperationsRequest(models.Model):
     def _post_transition(self, message):
         self.message_post(body=message)
 
+    def _create_audit_event(self, event_type, source='user', old_state=False,
+                            new_state=False, reason=False, field_name=False,
+                            old_value=False, new_value=False, workflow_step=False,
+                            event_key=False):
+        self.ensure_one()
+        return self.env['operations.request.audit.event'].sudo().create({
+            'request_id': self.id,
+            'event_type': event_type,
+            'actor_id': self.env.user.id,
+            'source': source,
+            'old_state': old_state or False,
+            'new_state': new_state or False,
+            'request_version': self.request_version,
+            'workflow_step': workflow_step or False,
+            'reason': reason or False,
+            'field_name': field_name or False,
+            'old_value': old_value or False,
+            'new_value': new_value or False,
+            'event_key': event_key or False,
+        })
+
+    def _transition(self, new_state, values=None, event_type='state_changed',
+                    message=False, reason=False):
+        self.ensure_one()
+        if new_state not in self.ALLOWED_TRANSITIONS.get(self.state, set()):
+            raise UserError(_(
+                'Invalid request transition: %s → %s.'
+            ) % (dict(self._fields['state'].selection).get(self.state, self.state),
+                 dict(self._fields['state'].selection).get(new_state, new_state)))
+        old_state = self.state
+        write_values = dict(values or {})
+        write_values['state'] = new_state
+        self.with_context(allow_transition_write=True).write(write_values)
+        self._create_audit_event(
+            event_type,
+            old_state=old_state,
+            new_state=new_state,
+            reason=reason,
+        )
+        if message:
+            self._post_transition(message)
+        return True
+
+    def _handle_material_change(self, material_fields):
+        for request in self:
+            if request.state in self.DRAFT_STATES or not request.request_type_id.approval_required:
+                continue
+            if request.state not in ('approved', 'in_fulfillment', 'blocked', 'fulfilled', 'closed'):
+                continue
+            old_state = request.state
+            request.request_version += 1
+            request.with_context(
+                allow_transition_write=True,
+                skip_material_reapproval=True,
+            ).write({
+                'state': 'pending_approval',
+                'approved_at': False,
+                'reapproval_required': True,
+                'reapproval_reason': _('Material fields changed: %s') % ', '.join(sorted(material_fields)),
+            })
+            if old_state in ('in_fulfillment', 'blocked'):
+                request.fulfillment_ids.filtered(
+                    lambda fulfillment: fulfillment.state not in ('fulfilled', 'cancelled')
+                ).sudo().write({
+                    'state': 'cancelled',
+                    'block_reason': _('Suspended for reapproval after a material request change.'),
+                })
+            for field_name in sorted(material_fields):
+                request._create_audit_event(
+                    'material_change',
+                    old_state=old_state,
+                    new_state='pending_approval',
+                    field_name=field_name,
+                    reason=_('Material change requires a new approval decision.'),
+                )
+            request._create_audit_event(
+                'reapproval_required',
+                old_state=old_state,
+                new_state='pending_approval',
+                reason=request.reapproval_reason,
+            )
+            request._post_transition(_(
+                'Material request data changed. Previous approval is invalidated and reapproval is required.'
+            ))
+
     def _create_approval_record(self, decision, comment=False):
         self.ensure_one()
         accountable_approver = self.approver_id or self.request_type_id.owner_id
@@ -338,17 +471,25 @@ class OperationsRequest(models.Model):
                 if request_type.prevent_self_approval and request.approver_id == request.requester_id:
                     raise ValidationError(_('Self-approval is not allowed for this request.'))
                 values['state'] = 'pending_approval'
-                request.write(values)
-                request._post_transition(_('Request submitted and routed to %s.') % request.approver_id.name)
+                request._transition(
+                    'pending_approval',
+                    values,
+                    event_type='submitted',
+                    message=_('Request submitted and routed to %s.') % request.approver_id.name,
+                )
             else:
                 values.update({
                     'state': 'approved',
                     'approved_at': now,
                     'fulfillment_owner_id': request.fulfillment_owner_id.id or self.env.user.id,
                 })
-                request.write(values)
+                request._transition(
+                    'approved',
+                    values,
+                    event_type='auto_approved',
+                    message=_('Request submitted and auto-approved because no approval is required.'),
+                )
                 request._create_approval_record('auto_approved', _('Automatically approved because no approval is required.'))
-                request._post_transition(_('Request submitted and auto-approved because no approval is required.'))
         return True
 
     def action_approve(self):
@@ -360,13 +501,19 @@ class OperationsRequest(models.Model):
                 raise AccessError(_('You are not the current approver for this request.'))
             if request.request_type_id.prevent_self_approval and request.requester_id == self.env.user:
                 raise ValidationError(_('Self-approval is not allowed for this request.'))
-            request.write({
-                'state': 'approved',
-                'approved_at': fields.Datetime.now(),
-                'fulfillment_owner_id': request.fulfillment_owner_id.id or self.env.user.id,
-            })
+            request._transition(
+                'approved',
+                {
+                    'approved_at': fields.Datetime.now(),
+                    'fulfillment_owner_id': request.fulfillment_owner_id.id or self.env.user.id,
+                    'reapproval_required': False,
+                    'reapproval_reason': False,
+                },
+                event_type='approved',
+                message=_('Request approved by %s.') % self.env.user.name,
+                reason=request.approval_comment,
+            )
             request._create_approval_record('approved', request.approval_comment)
-            request._post_transition(_('Request approved by %s.') % self.env.user.name)
         return True
 
     def action_reject(self):
@@ -378,9 +525,13 @@ class OperationsRequest(models.Model):
                 raise AccessError(_('You are not authorized to reject this request.'))
             if not request.rejection_reason:
                 raise ValidationError(_('A rejection reason is required.'))
-            request.write({'state': 'rejected'})
+            request._transition(
+                'rejected',
+                event_type='rejected',
+                message=_('Request rejected by %s: %s') % (self.env.user.name, request.rejection_reason),
+                reason=request.rejection_reason,
+            )
             request._create_approval_record('rejected', request.rejection_reason)
-            request._post_transition(_('Request rejected by %s: %s') % (self.env.user.name, request.rejection_reason))
         return True
 
     def action_request_changes(self):
@@ -392,22 +543,29 @@ class OperationsRequest(models.Model):
                 raise AccessError(_('You are not authorized to request changes on this request.'))
             if not request.change_request_reason:
                 raise ValidationError(_('A reason is required when requesting changes.'))
-            request.write({'state': 'changes_requested'})
+            request._transition(
+                'changes_requested',
+                event_type='changes_requested',
+                message=_('Changes requested by %s: %s') % (self.env.user.name, request.change_request_reason),
+                reason=request.change_request_reason,
+            )
             request._create_approval_record('changes_requested', request.change_request_reason)
-            request._post_transition(_('Changes requested by %s: %s') % (self.env.user.name, request.change_request_reason))
         return True
 
     def action_resubmit(self):
         for request in self:
             request._ensure_single()
-            if request.state != 'changes_requested':
+            if request.state not in ('changes_requested', 'reopened'):
                 raise UserError(_('Only requests with requested changes can be resubmitted.'))
-            request.write({
-                'state': 'pending_approval',
-                'change_request_reason': False,
-                'request_version': request.request_version + 1,
-            })
-            request._post_transition(_('Request resubmitted for approval.'))
+            request._transition(
+                'pending_approval',
+                {
+                    'change_request_reason': False,
+                    'request_version': request.request_version + 1,
+                },
+                event_type='resubmitted',
+                message=_('Request resubmitted for approval.'),
+            )
         return True
 
     def action_start_fulfillment(self):
@@ -423,8 +581,11 @@ class OperationsRequest(models.Model):
                 'state': 'in_progress',
                 'start_date': fulfillment.start_date or now,
             })
-            request.write({'state': 'in_fulfillment'})
-            request._post_transition(_('Fulfillment started by %s.') % self.env.user.name)
+            request._transition(
+                'in_fulfillment',
+                event_type='fulfillment_started',
+                message=_('Fulfillment started by %s.') % self.env.user.name,
+            )
         return True
 
     def action_block(self):
@@ -438,8 +599,12 @@ class OperationsRequest(models.Model):
                 raise AccessError(_('You are not authorized to block this request.'))
             fulfillment = request._get_or_create_fulfillment()
             fulfillment.sudo().write({'state': 'blocked', 'block_reason': request.block_reason})
-            request.write({'state': 'blocked'})
-            request._post_transition(_('Request blocked: %s') % request.block_reason)
+            request._transition(
+                'blocked',
+                event_type='blocked',
+                message=_('Request blocked: %s') % request.block_reason,
+                reason=request.block_reason,
+            )
         return True
 
     def action_unblock(self):
@@ -451,8 +616,12 @@ class OperationsRequest(models.Model):
                 raise AccessError(_('You are not authorized to unblock this request.'))
             fulfillment = request._get_or_create_fulfillment()
             fulfillment.sudo().write({'state': 'in_progress', 'block_reason': False})
-            request.write({'state': 'in_fulfillment', 'block_reason': False})
-            request._post_transition(_('Request returned to fulfillment by %s.') % self.env.user.name)
+            request._transition(
+                'in_fulfillment',
+                {'block_reason': False},
+                event_type='unblocked',
+                message=_('Request returned to fulfillment by %s.') % self.env.user.name,
+            )
         return True
 
     def action_mark_fulfilled(self):
@@ -469,8 +638,12 @@ class OperationsRequest(models.Model):
                 'completion_date': now,
                 'completion_notes': request.completion_notes or False,
             })
-            request.write({'state': 'fulfilled', 'fulfilled_at': now})
-            request._post_transition(_('Request fulfilled by %s.') % self.env.user.name)
+            request._transition(
+                'fulfilled',
+                {'fulfilled_at': now},
+                event_type='fulfilled',
+                message=_('Request fulfilled by %s.') % self.env.user.name,
+            )
         return True
 
     def action_close(self):
@@ -480,8 +653,12 @@ class OperationsRequest(models.Model):
                 raise UserError(_('Only fulfilled requests can be closed.'))
             if not (request.requester_id == self.env.user or request._is_manager() or request._is_admin()):
                 raise AccessError(_('You are not authorized to close this request.'))
-            request.write({'state': 'closed', 'closed_at': fields.Datetime.now()})
-            request._post_transition(_('Request closed by %s.') % self.env.user.name)
+            request._transition(
+                'closed',
+                {'closed_at': fields.Datetime.now()},
+                event_type='closed',
+                message=_('Request closed by %s.') % self.env.user.name,
+            )
         return True
 
     def action_cancel(self):
@@ -493,6 +670,28 @@ class OperationsRequest(models.Model):
                 raise AccessError(_('You are not authorized to cancel this request.'))
             if not request.cancellation_reason:
                 raise ValidationError(_('A cancellation reason is required.'))
-            request.write({'state': 'cancelled'})
-            request._post_transition(_('Request cancelled by %s.') % self.env.user.name)
+            request._transition(
+                'cancelled',
+                event_type='cancelled',
+                message=_('Request cancelled by %s.') % self.env.user.name,
+                reason=request.cancellation_reason,
+            )
+        return True
+
+    def action_reopen(self):
+        for request in self:
+            request._ensure_single()
+            if request.state != 'closed':
+                raise UserError(_('Only closed requests can be reopened.'))
+            if not (request._is_manager() or request._is_admin()):
+                raise AccessError(_('Only an operations manager or administrator can reopen a request.'))
+            if not request.change_request_reason:
+                raise ValidationError(_('A reason is required when reopening a request.'))
+            request._transition(
+                'reopened',
+                {'closed_at': False},
+                event_type='reopened',
+                message=_('Request reopened by %s: %s') % (self.env.user.name, request.change_request_reason),
+                reason=request.change_request_reason,
+            )
         return True

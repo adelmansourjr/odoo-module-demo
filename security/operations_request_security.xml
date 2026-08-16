@@ -175,4 +175,39 @@
         <field name="groups" eval="[(4, ref('group_request_admin'))]"/>
         <field name="domain_force">[(1, '=', 1)]</field>
     </record>
+
+    <record id="rule_request_audit_requester" model="ir.rule">
+        <field name="name">Requesters see audit events for their requests</field>
+        <field name="model_id" ref="model_operations_request_audit_event"/>
+        <field name="groups" eval="[(4, ref('group_request_user'))]"/>
+        <field name="domain_force">[('request_id.requester_id', '=', user.id)]</field>
+    </record>
+
+    <record id="rule_request_audit_approver" model="ir.rule">
+        <field name="name">Approvers see audit events for assigned requests</field>
+        <field name="model_id" ref="model_operations_request_audit_event"/>
+        <field name="groups" eval="[(4, ref('group_request_approver'))]"/>
+        <field name="domain_force">['|', ('request_id.approver_id', '=', user.id), ('actor_id', '=', user.id)]</field>
+    </record>
+
+    <record id="rule_request_audit_manager_company" model="ir.rule">
+        <field name="name">Managers see company audit events</field>
+        <field name="model_id" ref="model_operations_request_audit_event"/>
+        <field name="groups" eval="[(4, ref('group_request_manager'))]"/>
+        <field name="domain_force">[('request_id.company_id', 'in', company_ids)]</field>
+    </record>
+
+    <record id="rule_request_audit_auditor" model="ir.rule">
+        <field name="name">Auditors see audit events</field>
+        <field name="model_id" ref="model_operations_request_audit_event"/>
+        <field name="groups" eval="[(4, ref('group_request_auditor'))]"/>
+        <field name="domain_force">[(1, '=', 1)]</field>
+    </record>
+
+    <record id="rule_request_audit_admin" model="ir.rule">
+        <field name="name">Administrators see all audit events</field>
+        <field name="model_id" ref="model_operations_request_audit_event"/>
+        <field name="groups" eval="[(4, ref('group_request_admin'))]"/>
+        <field name="domain_force">[(1, '=', 1)]</field>
+    </record>
 </odoo>

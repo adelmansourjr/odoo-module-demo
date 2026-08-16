@@ -58,6 +58,7 @@ class TestOperationsRequest(TransactionCase):
         request = self._create_request(self.no_approval_type)
         self.assertTrue(request.name.startswith('ORH-'))
         self.assertEqual(request.state, 'draft')
+        self.assertEqual(request.audit_event_ids.mapped('event_type'), ['created'])
 
     def test_submit_without_approval_moves_to_approved(self):
         request = self._create_request(self.no_approval_type)
@@ -116,6 +117,53 @@ class TestOperationsRequest(TransactionCase):
             approval.sudo().write({'decision_comment': 'Tampered'})
         with self.assertRaises(UserError):
             approval.sudo().unlink()
+
+    def test_audit_history_is_immutable_and_records_transitions(self):
+        request = self._create_request(self.approval_type).with_user(self.admin)
+        request.action_submit()
+        request.action_approve()
+        event_types = request.audit_event_ids.mapped('event_type')
+        self.assertEqual(event_types, ['created', 'submitted', 'approved'])
+        with self.assertRaises(UserError):
+            request.audit_event_ids.sudo().write({'reason': 'Tampered'})
+        with self.assertRaises(UserError):
+            request.audit_event_ids.sudo().unlink()
+
+    def test_invalid_transition_is_rejected_by_the_model(self):
+        request = self._create_request(self.no_approval_type).with_user(self.admin)
+        with self.assertRaises(UserError):
+            request.action_start_fulfillment()
+
+    def test_material_change_invalidates_approval_and_increments_version(self):
+        request = self._create_request(self.approval_type).with_user(self.admin)
+        request.action_submit()
+        request.action_approve()
+        request.write({'amount': 250})
+        self.assertEqual(request.state, 'pending_approval')
+        self.assertEqual(request.request_version, 2)
+        self.assertTrue(request.reapproval_required)
+        self.assertIn('amount', request.reapproval_reason)
+        self.assertIn('material_change', request.audit_event_ids.mapped('event_type'))
+        self.assertIn('reapproval_required', request.audit_event_ids.mapped('event_type'))
+        request.action_approve()
+        self.assertEqual(request.state, 'approved')
+        self.assertFalse(request.reapproval_required)
+        self.assertEqual(request.approval_ids.mapped('request_version'), [1, 2])
+
+    def test_closed_request_can_be_reopened_with_reason(self):
+        request = self._create_request(self.approval_type).with_user(self.admin)
+        request.action_submit()
+        request.action_approve()
+        request.action_start_fulfillment()
+        request.action_mark_fulfilled()
+        request.action_close()
+        request.change_request_reason = 'The delivered result needs a controlled revision.'
+        request.action_reopen()
+        self.assertEqual(request.state, 'reopened')
+        self.assertIn('reopened', request.audit_event_ids.mapped('event_type'))
+        request.action_resubmit()
+        self.assertEqual(request.state, 'pending_approval')
+        self.assertEqual(request.request_version, 2)
 
     def test_rejection_is_persisted_as_an_approval_record(self):
         request = self._create_request(self.approval_type).with_user(self.admin)
