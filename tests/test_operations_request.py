@@ -2,7 +2,7 @@ import base64
 from datetime import timedelta
 
 from odoo import fields
-from odoo.exceptions import ValidationError
+from odoo.exceptions import AccessError, ValidationError
 from odoo.exceptions import UserError
 from odoo.tests.common import TransactionCase, new_test_user
 
@@ -24,7 +24,19 @@ class TestOperationsRequest(TransactionCase):
             cls.env,
             login='operations-test-requester',
             name='Operations Test Requester',
-            groups='base.group_user',
+            groups='operations_request_hub.group_request_user',
+        )
+        cls.manager = new_test_user(
+            cls.env,
+            login='operations-test-manager',
+            name='Operations Test Manager',
+            groups='operations_request_hub.group_request_manager',
+        )
+        cls.auditor = new_test_user(
+            cls.env,
+            login='operations-test-auditor',
+            name='Operations Test Auditor',
+            groups='operations_request_hub.group_request_auditor',
         )
         cls.team = cls.RequestTeam.create({
             'name': 'Operations Test Fulfillment',
@@ -197,6 +209,47 @@ class TestOperationsRequest(TransactionCase):
         self.assertEqual(len(request.audit_event_ids.filtered(lambda event: event.event_type == 'sla_escalated')), first_event_count)
         self.assertEqual(len(request.activity_search(['mail.mail_activity_data_todo'])), first_activity_count)
         self.assertTrue(request.sla_breach_sent)
+
+    def test_restricted_requests_are_hidden_from_manager_and_auditor_searches(self):
+        request = self._create_request(self.no_approval_type)
+        request.confidentiality = 'restricted'
+        manager_result = self.Request.with_user(self.manager).search([('id', '=', request.id)])
+        auditor_result = self.Request.with_user(self.auditor).search([('id', '=', request.id)])
+        requester_result = self.Request.with_user(self.requester).search([('id', '=', request.id)])
+        self.assertFalse(manager_result)
+        self.assertFalse(auditor_result)
+        self.assertEqual(requester_result, request.with_user(self.requester))
+
+    def test_restricted_attachments_and_chatter_follow_parent_access(self):
+        request = self._create_request(self.no_approval_type)
+        request.confidentiality = 'restricted'
+        attachment = self.env['ir.attachment'].create({
+            'name': 'restricted-evidence.txt',
+            'datas': base64.b64encode(b'restricted evidence'),
+            'res_model': 'operations.request',
+            'res_id': request.id,
+        })
+        message = request.message_post(body='Restricted workflow note.')
+        manager_attachments = self.env['ir.attachment'].with_user(self.manager).search([('id', '=', attachment.id)])
+        manager_messages = self.env['mail.message'].with_user(self.manager).search([('id', '=', message.id)])
+        requester_attachments = self.env['ir.attachment'].with_user(self.requester).search([('id', '=', attachment.id)])
+        requester_messages = self.env['mail.message'].with_user(self.requester).search([('id', '=', message.id)])
+        self.assertFalse(manager_attachments)
+        self.assertFalse(manager_messages)
+        self.assertEqual(requester_attachments, attachment.with_user(self.requester))
+        self.assertEqual(requester_messages, message.with_user(self.requester))
+
+    def test_unauthorized_direct_attachment_read_is_denied(self):
+        request = self._create_request(self.no_approval_type)
+        request.confidentiality = 'restricted'
+        attachment = self.env['ir.attachment'].create({
+            'name': 'restricted-direct-read.txt',
+            'datas': base64.b64encode(b'restricted evidence'),
+            'res_model': 'operations.request',
+            'res_id': request.id,
+        })
+        with self.assertRaises(AccessError):
+            attachment.with_user(self.manager).read(['datas'])
 
     def test_request_changes_and_resubmit(self):
         request = self._create_request(self.approval_type).with_user(self.admin)

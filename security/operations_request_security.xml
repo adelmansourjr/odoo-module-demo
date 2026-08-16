@@ -54,7 +54,7 @@
         <field name="name">Approvers see assigned requests</field>
         <field name="model_id" ref="model_operations_request"/>
         <field name="groups" eval="[(4, ref('group_request_approver'))]"/>
-        <field name="domain_force">[('approver_id', '=', user.id)]</field>
+        <field name="domain_force">['|', ('approver_id', '=', user.id), ('pending_approver_ids', 'in', [user.id])]</field>
     </record>
 
     <record id="rule_request_fulfillment_assigned" model="ir.rule">
@@ -68,7 +68,14 @@
         <field name="name">Managers see company requests</field>
         <field name="model_id" ref="model_operations_request"/>
         <field name="groups" eval="[(4, ref('group_request_manager'))]"/>
-        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+        <field name="domain_force">[('company_id', 'in', company_ids), ('confidentiality', 'in', ['internal', 'confidential'])]</field>
+    </record>
+
+    <record id="rule_request_auditor_permitted" model="ir.rule">
+        <field name="name">Auditors see permitted company requests</field>
+        <field name="model_id" ref="model_operations_request"/>
+        <field name="groups" eval="[(4, ref('group_request_auditor'))]"/>
+        <field name="domain_force">[('company_id', 'in', company_ids), ('confidentiality', 'in', ['internal', 'confidential'])]</field>
     </record>
 
     <record id="rule_request_admin_all" model="ir.rule">
@@ -124,14 +131,14 @@
         <field name="name">Auditors see approval history</field>
         <field name="model_id" ref="model_operations_request_approval"/>
         <field name="groups" eval="[(4, ref('group_request_auditor'))]"/>
-        <field name="domain_force">[(1, '=', 1)]</field>
+        <field name="domain_force">[('request_id.company_id', 'in', company_ids), ('request_id.confidentiality', 'in', ['internal', 'confidential'])]</field>
     </record>
 
     <record id="rule_request_approval_manager_company" model="ir.rule">
         <field name="name">Managers see approval history in their companies</field>
         <field name="model_id" ref="model_operations_request_approval"/>
         <field name="groups" eval="[(4, ref('group_request_manager'))]"/>
-        <field name="domain_force">[('request_id.company_id', 'in', company_ids)]</field>
+        <field name="domain_force">[('request_id.company_id', 'in', company_ids), ('request_id.confidentiality', 'in', ['internal', 'confidential'])]</field>
     </record>
 
     <record id="rule_request_approval_admin" model="ir.rule">
@@ -159,14 +166,14 @@
         <field name="name">Auditors see fulfillment records</field>
         <field name="model_id" ref="model_operations_request_fulfillment"/>
         <field name="groups" eval="[(4, ref('group_request_auditor'))]"/>
-        <field name="domain_force">[(1, '=', 1)]</field>
+        <field name="domain_force">[('request_id.company_id', 'in', company_ids), ('request_id.confidentiality', 'in', ['internal', 'confidential'])]</field>
     </record>
 
     <record id="rule_request_fulfillment_manager_company" model="ir.rule">
         <field name="name">Managers see fulfillment records in their companies</field>
         <field name="model_id" ref="model_operations_request_fulfillment"/>
         <field name="groups" eval="[(4, ref('group_request_manager'))]"/>
-        <field name="domain_force">[('request_id.company_id', 'in', company_ids)]</field>
+        <field name="domain_force">[('request_id.company_id', 'in', company_ids), ('request_id.confidentiality', 'in', ['internal', 'confidential'])]</field>
     </record>
 
     <record id="rule_request_fulfillment_admin" model="ir.rule">
@@ -194,14 +201,14 @@
         <field name="name">Managers see company audit events</field>
         <field name="model_id" ref="model_operations_request_audit_event"/>
         <field name="groups" eval="[(4, ref('group_request_manager'))]"/>
-        <field name="domain_force">[('request_id.company_id', 'in', company_ids)]</field>
+        <field name="domain_force">[('request_id.company_id', 'in', company_ids), ('request_id.confidentiality', 'in', ['internal', 'confidential'])]</field>
     </record>
 
     <record id="rule_request_audit_auditor" model="ir.rule">
         <field name="name">Auditors see audit events</field>
         <field name="model_id" ref="model_operations_request_audit_event"/>
         <field name="groups" eval="[(4, ref('group_request_auditor'))]"/>
-        <field name="domain_force">[(1, '=', 1)]</field>
+        <field name="domain_force">[('request_id.company_id', 'in', company_ids), ('request_id.confidentiality', 'in', ['internal', 'confidential'])]</field>
     </record>
 
     <record id="rule_request_audit_admin" model="ir.rule">
@@ -237,5 +244,84 @@
         <field name="model_id" ref="model_operations_request_escalation_rule"/>
         <field name="groups" eval="[(4, ref('group_request_admin'))]"/>
         <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
+
+    <!-- Polymorphic chatter/attachment records are linked back to their
+         request by stored helper fields from models/request_security.py. -->
+    <record id="rule_request_attachment_user" model="ir.rule">
+        <field name="name">Request users see attachments for their requests</field>
+        <field name="model_id" ref="base.model_ir_attachment"/>
+        <field name="groups" eval="[(4, ref('group_request_user'))]"/>
+        <field name="domain_force">['|', ('operations_request_id', '=', False), ('operations_request_id.requester_id', '=', user.id)]</field>
+    </record>
+
+    <record id="rule_request_attachment_approver" model="ir.rule">
+        <field name="name">Approvers see attachments for assigned requests</field>
+        <field name="model_id" ref="base.model_ir_attachment"/>
+        <field name="groups" eval="[(4, ref('group_request_approver'))]"/>
+        <field name="domain_force">['|', ('operations_request_id', '=', False), '|', ('operations_request_id.approver_id', '=', user.id), ('operations_request_id.pending_approver_ids', 'in', [user.id])]</field>
+    </record>
+
+    <record id="rule_request_attachment_fulfillment" model="ir.rule">
+        <field name="name">Fulfillment users see assigned request attachments</field>
+        <field name="model_id" ref="base.model_ir_attachment"/>
+        <field name="groups" eval="[(4, ref('group_request_fulfillment'))]"/>
+        <field name="domain_force">['|', ('operations_request_id', '=', False), '|', ('operations_request_id.fulfillment_owner_id', '=', user.id), ('operations_request_id.requester_id', '=', user.id)]</field>
+    </record>
+
+    <record id="rule_request_attachment_manager" model="ir.rule">
+        <field name="name">Managers see permitted company request attachments</field>
+        <field name="model_id" ref="base.model_ir_attachment"/>
+        <field name="groups" eval="[(4, ref('group_request_manager'))]"/>
+        <field name="domain_force">['|', ('operations_request_id', '=', False), '&amp;', ('operations_request_id.company_id', 'in', company_ids), ('operations_request_id.confidentiality', 'in', ['internal', 'confidential'])]</field>
+    </record>
+
+    <record id="rule_request_attachment_auditor" model="ir.rule">
+        <field name="name">Auditors see permitted request attachments</field>
+        <field name="model_id" ref="base.model_ir_attachment"/>
+        <field name="groups" eval="[(4, ref('group_request_auditor'))]"/>
+        <field name="domain_force">['|', ('operations_request_id', '=', False), '&amp;', ('operations_request_id.company_id', 'in', company_ids), ('operations_request_id.confidentiality', 'in', ['internal', 'confidential'])]</field>
+    </record>
+
+    <record id="rule_request_attachment_admin" model="ir.rule">
+        <field name="name">Administrators see all request attachments</field>
+        <field name="model_id" ref="base.model_ir_attachment"/>
+        <field name="groups" eval="[(4, ref('group_request_admin'))]"/>
+        <field name="domain_force">[(1, '=', 1)]</field>
+    </record>
+
+    <record id="rule_request_message_user" model="ir.rule">
+        <field name="name">Request users see chatter for their requests</field>
+        <field name="model_id" ref="mail.model_mail_message"/>
+        <field name="groups" eval="[(4, ref('group_request_user'))]"/>
+        <field name="domain_force">['|', ('operations_request_id', '=', False), ('operations_request_id.requester_id', '=', user.id)]</field>
+    </record>
+
+    <record id="rule_request_message_approver" model="ir.rule">
+        <field name="name">Approvers see chatter for assigned requests</field>
+        <field name="model_id" ref="mail.model_mail_message"/>
+        <field name="groups" eval="[(4, ref('group_request_approver'))]"/>
+        <field name="domain_force">['|', ('operations_request_id', '=', False), '|', ('operations_request_id.approver_id', '=', user.id), ('operations_request_id.pending_approver_ids', 'in', [user.id])]</field>
+    </record>
+
+    <record id="rule_request_message_manager" model="ir.rule">
+        <field name="name">Managers see permitted company request chatter</field>
+        <field name="model_id" ref="mail.model_mail_message"/>
+        <field name="groups" eval="[(4, ref('group_request_manager'))]"/>
+        <field name="domain_force">['|', ('operations_request_id', '=', False), '&amp;', ('operations_request_id.company_id', 'in', company_ids), ('operations_request_id.confidentiality', 'in', ['internal', 'confidential'])]</field>
+    </record>
+
+    <record id="rule_request_message_auditor" model="ir.rule">
+        <field name="name">Auditors see permitted request chatter</field>
+        <field name="model_id" ref="mail.model_mail_message"/>
+        <field name="groups" eval="[(4, ref('group_request_auditor'))]"/>
+        <field name="domain_force">['|', ('operations_request_id', '=', False), '&amp;', ('operations_request_id.company_id', 'in', company_ids), ('operations_request_id.confidentiality', 'in', ['internal', 'confidential'])]</field>
+    </record>
+
+    <record id="rule_request_message_admin" model="ir.rule">
+        <field name="name">Administrators see all request chatter</field>
+        <field name="model_id" ref="mail.model_mail_message"/>
+        <field name="groups" eval="[(4, ref('group_request_admin'))]"/>
+        <field name="domain_force">[(1, '=', 1)]</field>
     </record>
 </odoo>
