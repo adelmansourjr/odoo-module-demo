@@ -1,0 +1,135 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="operations_request_fulfillment_view_kanban" model="ir.ui.view">
+        <field name="name">operations.request.fulfillment.view.kanban</field>
+        <field name="model">operations.request.fulfillment</field>
+        <field name="arch" type="xml">
+            <kanban default_group_by="state" class="o_kanban_mobile">
+                <field name="request_name"/>
+                <field name="request_title"/>
+                <field name="requester_id"/>
+                <field name="fulfillment_owner_id"/>
+                <field name="fulfillment_team_id"/>
+                <field name="state"/>
+                <field name="request_priority"/>
+                <field name="request_sla_status"/>
+                <field name="request_due_date"/>
+                <templates>
+                    <t t-name="card">
+                        <div class="d-flex justify-content-between align-items-start">
+                            <strong><field name="request_name"/></strong>
+                            <field name="request_priority" widget="priority"/>
+                        </div>
+                        <div class="mt-2 fw-bold"><field name="request_title"/></div>
+                        <div class="text-muted"><field name="fulfillment_team_id"/></div>
+                        <div class="mt-2"><field name="fulfillment_owner_id" widget="many2one_avatar_user"/></div>
+                        <div class="mt-2 d-flex justify-content-between">
+                            <field name="state" widget="badge"/>
+                            <field name="request_sla_status" widget="badge"/>
+                        </div>
+                    </t>
+                </templates>
+            </kanban>
+        </field>
+    </record>
+
+    <record id="operations_request_fulfillment_view_list" model="ir.ui.view">
+        <field name="name">operations.request.fulfillment.view.list</field>
+        <field name="model">operations.request.fulfillment</field>
+        <field name="arch" type="xml">
+            <list string="Fulfillment Queue" decoration-danger="request_sla_status == 'breached'" decoration-warning="state == 'blocked'">
+                <field name="request_name"/>
+                <field name="request_title"/>
+                <field name="requester_id" widget="many2one_avatar_user"/>
+                <field name="fulfillment_team_id"/>
+                <field name="fulfillment_owner_id" widget="many2one_avatar_user"/>
+                <field name="state" widget="badge"/>
+                <field name="request_priority" widget="priority"/>
+                <field name="request_due_date"/>
+                <field name="request_sla_status" widget="badge"/>
+                <field name="evidence_attachment_count" optional="show"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="operations_request_fulfillment_view_form" model="ir.ui.view">
+        <field name="name">operations.request.fulfillment.view.form</field>
+        <field name="model">operations.request.fulfillment</field>
+        <field name="arch" type="xml">
+            <form string="Fulfillment Work">
+                <header>
+                    <button name="action_start_fulfillment" string="Start Fulfillment" type="object" class="oe_highlight" invisible="state != 'planned'"/>
+                    <button name="action_block" string="Block" type="object" invisible="state != 'in_progress'"/>
+                    <button name="action_unblock" string="Unblock" type="object" invisible="state != 'blocked'"/>
+                    <button name="action_mark_fulfilled" string="Mark Fulfilled" type="object" class="oe_highlight" invisible="state != 'in_progress'"/>
+                    <field name="state" widget="statusbar" statusbar_visible="planned,in_progress,blocked,fulfilled"/>
+                </header>
+                <sheet>
+                    <div class="oe_title"><h1><field name="request_title" readonly="1"/></h1></div>
+                    <group>
+                        <group string="Request">
+                            <field name="request_id" readonly="1"/>
+                            <field name="requester_id" readonly="1" widget="many2one_avatar_user"/>
+                            <field name="request_priority" widget="priority" readonly="1"/>
+                            <field name="request_confidentiality" readonly="1"/>
+                        </group>
+                        <group string="Assignment and SLA">
+                            <field name="fulfillment_team_id" readonly="1"/>
+                            <field name="fulfillment_owner_id" readonly="1"/>
+                            <field name="request_due_date" readonly="1"/>
+                            <field name="request_sla_status" widget="badge" readonly="1"/>
+                            <field name="start_date" readonly="1"/>
+                            <field name="completion_date" readonly="1"/>
+                        </group>
+                    </group>
+                    <notebook>
+                        <page name="execution" string="Execution">
+                            <group>
+                                <field name="block_reason" readonly="state not in ['in_progress', 'blocked']" placeholder="Explain what is blocking execution..."/>
+                                <field name="completion_notes" readonly="state not in ['in_progress', 'fulfilled']" placeholder="Record completion evidence or handoff notes..."/>
+                            </group>
+                        </page>
+                        <page name="evidence" string="Evidence">
+                            <field name="evidence_attachment_ids" widget="many2many_binary"/>
+                            <field name="evidence_attachment_count" readonly="1"/>
+                        </page>
+                    </notebook>
+                </sheet>
+                <chatter reload_on_follower="True"/>
+            </form>
+        </field>
+    </record>
+
+    <record id="operations_request_fulfillment_view_search" model="ir.ui.view">
+        <field name="name">operations.request.fulfillment.view.search</field>
+        <field name="model">operations.request.fulfillment</field>
+        <field name="arch" type="xml">
+            <search string="Fulfillment Queue">
+                <field name="request_name"/>
+                <field name="request_title"/>
+                <field name="fulfillment_owner_id"/>
+                <field name="fulfillment_team_id"/>
+                <field name="state"/>
+                <filter name="my_queue" string="My Queue" domain="[('fulfillment_owner_id', '=', uid)]"/>
+                <filter name="open" string="Open" domain="[('state', 'in', ['planned', 'in_progress', 'blocked'])]"/>
+                <filter name="blocked" string="Blocked" domain="[('state', '=', 'blocked')]"/>
+                <filter name="overdue" string="SLA Breached" domain="[('request_sla_status', '=', 'breached')]"/>
+                <filter name="completed" string="Completed" domain="[('state', '=', 'fulfilled')]"/>
+                <group>
+                    <filter name="group_state" string="Status" context="{'group_by': 'state'}"/>
+                    <filter name="group_team" string="Team" context="{'group_by': 'fulfillment_team_id'}"/>
+                    <filter name="group_owner" string="Owner" context="{'group_by': 'fulfillment_owner_id'}"/>
+                </group>
+            </search>
+        </field>
+    </record>
+
+    <record id="operations_request_fulfillment_action" model="ir.actions.act_window">
+        <field name="name">Fulfillment Queue</field>
+        <field name="res_model">operations.request.fulfillment</field>
+        <field name="view_mode">kanban,list,form</field>
+        <field name="view_id" ref="operations_request_fulfillment_view_kanban"/>
+        <field name="search_view_id" ref="operations_request_fulfillment_view_search"/>
+        <field name="context">{'search_default_open': 1}</field>
+    </record>
+</odoo>

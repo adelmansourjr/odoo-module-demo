@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="operations_request_report_view_list" model="ir.ui.view">
+        <field name="name">operations.request.report.view.list</field>
+        <field name="model">operations.request.report</field>
+        <field name="arch" type="xml">
+            <list string="Request Analysis">
+                <field name="request_id"/>
+                <field name="request_type_id"/>
+                <field name="department"/>
+                <field name="requester_id" widget="many2one_avatar_user"/>
+                <field name="state" widget="badge"/>
+                <field name="sla_status" widget="badge"/>
+                <field name="first_decision_hours" optional="show"/>
+                <field name="approval_cycle_hours" optional="show"/>
+                <field name="fulfillment_hours" optional="show"/>
+                <field name="total_cycle_hours" optional="show"/>
+                <field name="rejection_count" optional="show"/>
+                <field name="rework_count" optional="show"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="operations_request_report_view_pivot" model="ir.ui.view">
+        <field name="name">operations.request.report.view.pivot</field>
+        <field name="model">operations.request.report</field>
+        <field name="arch" type="xml">
+            <pivot string="Request Analysis">
+                <field name="request_type_id" type="row"/>
+                <field name="department" type="row"/>
+                <field name="state" type="col"/>
+                <field name="sla_status" type="col"/>
+                <field name="request_id" type="measure" string="Requests"/>
+                <field name="amount" type="measure"/>
+                <field name="first_decision_hours" type="measure"/>
+                <field name="approval_cycle_hours" type="measure"/>
+                <field name="fulfillment_hours" type="measure"/>
+                <field name="total_cycle_hours" type="measure"/>
+                <field name="rejection_count" type="measure"/>
+                <field name="rework_count" type="measure"/>
+            </pivot>
+        </field>
+    </record>
+
+    <record id="operations_request_report_view_graph" model="ir.ui.view">
+        <field name="name">operations.request.report.view.graph</field>
+        <field name="model">operations.request.report</field>
+        <field name="arch" type="xml">
+            <graph string="Request Trends" type="bar">
+                <field name="request_type_id"/>
+                <field name="request_id" type="measure" string="Requests"/>
+                <field name="total_cycle_hours" type="measure"/>
+            </graph>
+        </field>
+    </record>
+
+    <record id="operations_request_report_view_search" model="ir.ui.view">
+        <field name="name">operations.request.report.view.search</field>
+        <field name="model">operations.request.report</field>
+        <field name="arch" type="xml">
+            <search string="Request Analysis">
+                <field name="request_id"/>
+                <field name="request_type_id"/>
+                <field name="department"/>
+                <field name="requester_id"/>
+                <field name="approver_id"/>
+                <field name="fulfillment_owner_id"/>
+                <field name="state"/>
+                <field name="sla_status"/>
+                <filter name="open" string="Open" domain="[('is_open', '=', True)]"/>
+                <filter name="breached" string="SLA Breached" domain="[('sla_status', '=', 'breached')]"/>
+                <filter name="rejected" string="Rejected" domain="[('state', '=', 'rejected')]"/>
+                <filter name="rework" string="Returned for Changes" domain="[('rework_count', '>', 0)]"/>
+                <group>
+                    <filter name="group_state" string="Status" context="{'group_by': 'state'}"/>
+                    <filter name="group_type" string="Request Type" context="{'group_by': 'request_type_id'}"/>
+                    <filter name="group_department" string="Department" context="{'group_by': 'department'}"/>
+                    <filter name="group_requester" string="Requester" context="{'group_by': 'requester_id'}"/>
+                    <filter name="group_approver" string="Approver" context="{'group_by': 'approver_id'}"/>
+                    <filter name="group_owner" string="Fulfillment Owner" context="{'group_by': 'fulfillment_owner_id'}"/>
+                </group>
+            </search>
+        </field>
+    </record>
+
+    <record id="operations_request_report_action" model="ir.actions.act_window">
+        <field name="name">Request Analysis</field>
+        <field name="res_model">operations.request.report</field>
+        <field name="view_mode">pivot,graph,list</field>
+        <field name="view_id" ref="operations_request_report_view_pivot"/>
+        <field name="search_view_id" ref="operations_request_report_view_search"/>
+    </record>
+</odoo>

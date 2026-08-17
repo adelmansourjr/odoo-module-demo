@@ -1,0 +1,156 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="operations_request_workflow_view_list" model="ir.ui.view">
+        <field name="name">operations.request.workflow.view.list</field>
+        <field name="model">operations.request.workflow</field>
+        <field name="arch" type="xml">
+            <list string="Approval Workflows">
+                <field name="name"/>
+                <field name="code"/>
+                <field name="version"/>
+                <field name="company_id" groups="base.group_multi_company"/>
+                <field name="step_ids" widget="many2many_tags"/>
+                <field name="active" widget="boolean_toggle"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="operations_request_workflow_view_form" model="ir.ui.view">
+        <field name="name">operations.request.workflow.view.form</field>
+        <field name="model">operations.request.workflow</field>
+        <field name="arch" type="xml">
+            <form string="Approval Workflow">
+                <sheet>
+                    <div class="oe_title"><h1><field name="name"/></h1></div>
+                    <group>
+                        <group>
+                            <field name="code"/>
+                            <field name="version"/>
+                            <field name="company_id" groups="base.group_multi_company"/>
+                        </group>
+                        <group>
+                            <field name="active"/>
+                            <field name="request_type_ids" widget="many2many_tags" readonly="1"/>
+                        </group>
+                    </group>
+                    <field name="description" placeholder="Describe when this workflow applies..."/>
+                    <notebook>
+                        <page name="steps" string="Approval Steps">
+                            <field name="step_ids" context="{'default_workflow_id': id}">
+                                <list editable="bottom">
+                                    <field name="sequence" widget="handle"/>
+                                    <field name="name"/>
+                                    <field name="required"/>
+                                    <field name="approval_mode"/>
+                                    <field name="completion_rule"/>
+                                    <field name="quorum" invisible="completion_rule != 'quorum'"/>
+                                    <field name="approver_type"/>
+                                    <field name="fixed_approver_id" invisible="approver_type != 'fixed_user'"/>
+                                    <field name="fixed_approver_ids" widget="many2many_tags" invisible="approver_type != 'fixed_user'"/>
+                                </list>
+                            </field>
+                        </page>
+                    </notebook>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <record id="operations_request_workflow_action" model="ir.actions.act_window">
+        <field name="name">Approval Workflows</field>
+        <field name="res_model">operations.request.workflow</field>
+        <field name="view_mode">list,form</field>
+    </record>
+
+    <record id="operations_request_delegation_view_list" model="ir.ui.view">
+        <field name="name">operations.request.delegation.view.list</field>
+        <field name="model">operations.request.delegation</field>
+        <field name="arch" type="xml">
+            <list string="Approval Delegations">
+                <field name="original_approver_id"/>
+                <field name="delegate_id"/>
+                <field name="scope"/>
+                <field name="request_type_id" optional="show"/>
+                <field name="workflow_id" optional="show"/>
+                <field name="valid_from"/>
+                <field name="valid_until"/>
+                <field name="active" widget="boolean_toggle"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="operations_request_delegation_view_form" model="ir.ui.view">
+        <field name="name">operations.request.delegation.view.form</field>
+        <field name="model">operations.request.delegation</field>
+        <field name="arch" type="xml">
+            <form string="Approval Delegation">
+                <sheet>
+                    <group>
+                        <field name="original_approver_id"/>
+                        <field name="delegate_id"/>
+                        <field name="scope"/>
+                        <field name="request_type_id" invisible="scope != 'request_type'" required="scope == 'request_type'"/>
+                        <field name="workflow_id" invisible="scope != 'workflow'" required="scope == 'workflow'"/>
+                        <field name="company_id" groups="base.group_multi_company"/>
+                        <field name="active"/>
+                        <field name="valid_from"/>
+                        <field name="valid_until"/>
+                        <field name="reason"/>
+                    </group>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <record id="operations_request_delegation_action" model="ir.actions.act_window">
+        <field name="name">Approval Delegations</field>
+        <field name="res_model">operations.request.delegation</field>
+        <field name="view_mode">list,form</field>
+    </record>
+
+    <record id="operations_request_escalation_rule_view_list" model="ir.ui.view">
+        <field name="name">operations.request.escalation.rule.view.list</field>
+        <field name="model">operations.request.escalation.rule</field>
+        <field name="arch" type="xml">
+            <list string="SLA Escalation Rules">
+                <field name="sequence" widget="handle"/>
+                <field name="name"/>
+                <field name="company_id" groups="base.group_multi_company"/>
+                <field name="request_type_id" optional="show"/>
+                <field name="stage"/>
+                <field name="threshold_type"/>
+                <field name="threshold_hours"/>
+                <field name="escalation_level"/>
+                <field name="active" widget="boolean_toggle"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="operations_request_escalation_rule_view_form" model="ir.ui.view">
+        <field name="name">operations.request.escalation.rule.view.form</field>
+        <field name="model">operations.request.escalation.rule</field>
+        <field name="arch" type="xml">
+            <form string="SLA Escalation Rule">
+                <sheet>
+                    <group>
+                        <field name="name"/>
+                        <field name="sequence"/>
+                        <field name="active"/>
+                        <field name="company_id" groups="base.group_multi_company"/>
+                        <field name="request_type_id"/>
+                        <field name="stage"/>
+                        <field name="threshold_type"/>
+                        <field name="threshold_hours"/>
+                        <field name="escalation_level"/>
+                    </group>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <record id="operations_request_escalation_rule_action" model="ir.actions.act_window">
+        <field name="name">SLA Escalation Rules</field>
+        <field name="res_model">operations.request.escalation.rule</field>
+        <field name="view_mode">list,form</field>
+    </record>
+</odoo>

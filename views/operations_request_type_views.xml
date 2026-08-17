@@ -8,11 +8,20 @@
                 <field name="sequence" widget="handle" groups="operations_request_hub.group_request_admin"/>
                 <field name="name"/>
                 <field name="code"/>
+                <field name="company_id" groups="base.group_multi_company" optional="hide"/>
                 <field name="category"/>
+                <field name="owner_id" optional="show"/>
                 <field name="approval_required"/>
+                <field name="workflow_id" optional="show"/>
                 <field name="approver_id" optional="show"/>
-                <field name="fulfillment_team" optional="show"/>
+                <field name="fulfillment_team_id" optional="show"/>
                 <field name="sla_hours"/>
+                <field name="first_decision_sla_hours" optional="hide"/>
+                <field name="approval_sla_hours" optional="hide"/>
+                <field name="fulfillment_sla_hours" optional="hide"/>
+                <field name="working_calendar_id" optional="hide"/>
+                <field name="attachment_required" optional="hide"/>
+                <field name="requester_confirmation_required" optional="hide"/>
                 <field name="request_count" optional="show"/>
                 <field name="active" widget="boolean_toggle"/>
             </list>
@@ -32,20 +41,31 @@
                     <group>
                         <group>
                             <field name="code" placeholder="e.g. PURCHASE"/>
+                            <field name="company_id" groups="base.group_multi_company"/>
                             <field name="category"/>
                             <field name="sequence" groups="operations_request_hub.group_request_admin"/>
                             <field name="active"/>
                         </group>
                         <group>
+                            <field name="owner_id"/>
                             <field name="approval_required"/>
                             <field name="prevent_self_approval" invisible="not approval_required"/>
-                            <field name="approver_id" invisible="not approval_required" required="approval_required"/>
+                            <field name="workflow_id" invisible="not approval_required"/>
+                            <field name="approver_id" invisible="not approval_required or workflow_id" required="approval_required and not workflow_id"/>
                             <field name="sla_hours"/>
+                            <field name="working_calendar_id"/>
+                            <field name="first_decision_sla_hours"/>
+                            <field name="approval_sla_hours"/>
+                            <field name="fulfillment_sla_hours"/>
+                            <field name="sla_warning_hours"/>
+                            <field name="attachment_required"/>
+                            <field name="requester_confirmation_required"/>
                         </group>
                     </group>
                     <group>
                         <group string="Fulfillment">
                             <field name="fulfillment_owner_id"/>
+                            <field name="fulfillment_team_id"/>
                             <field name="fulfillment_team"/>
                         </group>
                         <group string="Usage">

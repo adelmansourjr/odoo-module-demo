@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="operations_request_approval_view_list" model="ir.ui.view">
+        <field name="name">operations.request.approval.view.list</field>
+        <field name="model">operations.request</field>
+        <field name="arch" type="xml">
+            <list string="My Approvals" decoration-danger="sla_status == 'breached'">
+                <field name="name"/>
+                <field name="title"/>
+                <field name="request_type_id"/>
+                <field name="requester_id" widget="many2one_avatar_user"/>
+                <field name="department" optional="show"/>
+                <field name="amount" optional="show"/>
+                <field name="priority" widget="priority"/>
+                <field name="current_workflow_step_id" optional="show"/>
+                <field name="due_date"/>
+                <field name="sla_status" widget="badge" decoration-warning="sla_status == 'at_risk'" decoration-danger="sla_status in ['breached', 'completed_late']"/>
+                <field name="state" widget="badge"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="operations_request_approval_view_form" model="ir.ui.view">
+        <field name="name">operations.request.approval.view.form</field>
+        <field name="model">operations.request</field>
+        <field name="arch" type="xml">
+            <form string="Approval Review">
+                <header>
+                    <button name="action_approve" string="Approve" type="object" class="oe_highlight" invisible="state != 'pending_approval'"/>
+                    <button name="action_request_changes" string="Request Changes" type="object" invisible="state != 'pending_approval'"/>
+                    <button name="action_reject" string="Reject" type="object" invisible="state != 'pending_approval'"/>
+                    <field name="state" widget="statusbar" statusbar_visible="pending_approval,changes_requested,approved,rejected"/>
+                </header>
+                <sheet>
+                    <div class="oe_title">
+                        <span class="text-muted"><field name="name" readonly="1"/></span>
+                        <h1><field name="title" readonly="1"/></h1>
+                    </div>
+                    <group>
+                        <group string="Request">
+                            <field name="request_type_id" readonly="1"/>
+                            <field name="requester_id" readonly="1" widget="many2one_avatar_user"/>
+                            <field name="department" readonly="1"/>
+                            <field name="priority" widget="priority" readonly="1"/>
+                        </group>
+                        <group string="Decision Context">
+                            <field name="amount" readonly="1"/>
+                            <field name="currency_id" readonly="1"/>
+                            <field name="requested_by_date" readonly="1"/>
+                            <field name="due_date" readonly="1"/>
+                            <field name="sla_status" widget="badge" readonly="1"/>
+                            <field name="current_workflow_step_id" readonly="1"/>
+                            <field name="pending_approver_ids" widget="many2many_tags" readonly="1"/>
+                        </group>
+                    </group>
+                    <notebook>
+                        <page name="summary" string="Summary">
+                            <group>
+                                <field name="description" readonly="1"/>
+                                <field name="business_justification" readonly="1"/>
+                            </group>
+                        </page>
+                        <page name="decision" string="Decision Notes">
+                            <group>
+                                <field name="approval_comment" placeholder="Optional approval rationale..."/>
+                                <field name="change_request_reason" placeholder="Required when requesting changes..."/>
+                                <field name="rejection_reason" placeholder="Required when rejecting..."/>
+                            </group>
+                        </page>
+                        <page name="history" string="Previous Decisions">
+                            <field name="approval_ids" readonly="1">
+                                <list create="0" edit="0" delete="0">
+                                    <field name="request_version"/>
+                                    <field name="workflow_step"/>
+                                    <field name="approver_id"/>
+                                    <field name="acting_user_id"/>
+                                    <field name="decision"/>
+                                    <field name="decision_at"/>
+                                    <field name="decision_comment" optional="show"/>
+                                </list>
+                            </field>
+                        </page>
+                    </notebook>
+                </sheet>
+                <chatter reload_on_follower="True"/>
+            </form>
+        </field>
+    </record>
+
+    <record id="operations_request_approval_view_search" model="ir.ui.view">
+        <field name="name">operations.request.approval.view.search</field>
+        <field name="model">operations.request</field>
+        <field name="arch" type="xml">
+            <search string="My Approvals">
+                <field name="name"/>
+                <field name="title"/>
+                <field name="request_type_id"/>
+                <field name="requester_id"/>
+                <field name="current_workflow_step_id"/>
+                <filter name="pending" string="Awaiting My Decision" domain="['&amp;', '|', ('approver_id', '=', uid), ('pending_approver_ids', 'in', [uid]), ('state', '=', 'pending_approval')]"/>
+                <filter name="at_risk" string="SLA At Risk" domain="[('sla_status', '=', 'at_risk')]"/>
+                <filter name="breached" string="SLA Breached" domain="[('sla_status', '=', 'breached')]"/>
+                <filter name="high_priority" string="High Priority" domain="[('priority', 'in', ['1', '2'])]"/>
+                <group>
+                    <filter name="group_request_type" string="Request Type" context="{'group_by': 'request_type_id'}"/>
+                    <filter name="group_step" string="Workflow Step" context="{'group_by': 'current_workflow_step_id'}"/>
+                    <filter name="group_priority" string="Priority" context="{'group_by': 'priority'}"/>
+                </group>
+            </search>
+        </field>
+    </record>
+
+    <record id="operations_request_approval_action" model="ir.actions.act_window">
+        <field name="name">My Approvals</field>
+        <field name="res_model">operations.request</field>
+        <field name="view_mode">list,form</field>
+        <field name="view_id" ref="operations_request_approval_view_list"/>
+        <field name="search_view_id" ref="operations_request_approval_view_search"/>
+        <field name="domain">['&amp;', '|', ('approver_id', '=', uid), ('pending_approver_ids', 'in', [uid]), ('state', '=', 'pending_approval')]</field>
+        <field name="context">{'search_default_pending': 1}</field>
+    </record>
+</odoo>

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo noupdate="1">
+    <record id="operations_request_sla_cron" model="ir.cron">
+        <field name="name">Operations Hub: process SLA deadlines</field>
+        <field name="model_id" ref="model_operations_request"/>
+        <field name="state">code</field>
+        <field name="code">model.cron_process_slas()</field>
+        <field name="user_id" ref="base.user_root"/>
+        <field name="interval_number">1</field>
+        <field name="interval_type">hours</field>
+        <field name="active">True</field>
+    </record>
+</odoo>

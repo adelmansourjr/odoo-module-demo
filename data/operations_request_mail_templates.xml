@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <data noupdate="1">
+        <record id="mail_template_request_submitted" model="mail.template">
+            <field name="name">Operations Request: Submitted</field>
+            <field name="model_id" ref="model_operations_request"/>
+            <field name="subject">Operations request {{ object.name }} submitted</field>
+            <field name="use_default_to" eval="False"/>
+            <field name="auto_delete" eval="False"/>
+            <field name="body_html" type="html"><div><p>Your operations request <strong t-out="object.name"/> has been submitted and routed for processing.</p><p>Current state: <strong t-out="dict(object._fields['state'].selection).get(object.state, object.state)"/>.</p><p>Open the request in Odoo to review the details and next action.</p></div></field>
+        </record>
+        <record id="mail_template_request_approval_required" model="mail.template">
+            <field name="name">Operations Request: Approval Required</field>
+            <field name="model_id" ref="model_operations_request"/>
+            <field name="subject">Approval required for operations request {{ object.name }}</field>
+            <field name="use_default_to" eval="False"/>
+            <field name="auto_delete" eval="False"/>
+            <field name="body_html" type="html"><div><p>An approval decision is required for operations request <strong t-out="object.name"/>.</p><p>Decision due: <strong t-out="object.approval_due_date or object.due_date or 'Not configured'"/>.</p><p>Open the request in Odoo to review the permitted information.</p></div></field>
+        </record>
+        <record id="mail_template_request_approved" model="mail.template">
+            <field name="name">Operations Request: Approved</field>
+            <field name="model_id" ref="model_operations_request"/>
+            <field name="subject">Operations request {{ object.name }} approved</field>
+            <field name="use_default_to" eval="False"/>
+            <field name="auto_delete" eval="False"/>
+            <field name="body_html" type="html"><div><p>Operations request <strong t-out="object.name"/> was approved and is ready for fulfillment.</p><p>Open the request in Odoo to review the next action.</p></div></field>
+        </record>
+        <record id="mail_template_request_rejected" model="mail.template">
+            <field name="name">Operations Request: Rejected</field>
+            <field name="model_id" ref="model_operations_request"/>
+            <field name="subject">Operations request {{ object.name }} rejected</field>
+            <field name="use_default_to" eval="False"/>
+            <field name="auto_delete" eval="False"/>
+            <field name="body_html" type="html"><div><p>Operations request <strong t-out="object.name"/> was rejected.</p><p>Open the request in Odoo to review the decision and reason.</p></div></field>
+        </record>
+        <record id="mail_template_request_changes_requested" model="mail.template">
+            <field name="name">Operations Request: Changes Requested</field>
+            <field name="model_id" ref="model_operations_request"/>
+            <field name="subject">Changes requested for operations request {{ object.name }}</field>
+            <field name="use_default_to" eval="False"/>
+            <field name="auto_delete" eval="False"/>
+            <field name="body_html" type="html"><div><p>Changes are required for operations request <strong t-out="object.name"/> before it can proceed.</p><p>Open the request in Odoo to review the required action.</p></div></field>
+        </record>
+        <record id="mail_template_request_resubmitted" model="mail.template">
+            <field name="name">Operations Request: Resubmitted</field>
+            <field name="model_id" ref="model_operations_request"/>
+            <field name="subject">Operations request {{ object.name }} resubmitted</field>
+            <field name="use_default_to" eval="False"/>
+            <field name="auto_delete" eval="False"/>
+            <field name="body_html" type="html"><div><p>Operations request <strong t-out="object.name"/> was resubmitted for review.</p><p>Open the request in Odoo to review the current approval step.</p></div></field>
+        </record>
+        <record id="mail_template_request_fulfillment_assigned" model="mail.template">
+            <field name="name">Operations Request: Fulfillment Assigned</field>
+            <field name="model_id" ref="model_operations_request"/>
+            <field name="subject">Fulfillment assigned for operations request {{ object.name }}</field>
+            <field name="use_default_to" eval="False"/>
+            <field name="auto_delete" eval="False"/>
+            <field name="body_html" type="html"><div><p>Operations request <strong t-out="object.name"/> is ready for fulfillment.</p><p>Open the request in Odoo to review the assignment and due date.</p></div></field>
+        </record>
+        <record id="mail_template_request_sla_warning" model="mail.template">
+            <field name="name">Operations Request: SLA Warning</field>
+            <field name="model_id" ref="model_operations_request"/>
+            <field name="subject">SLA warning for operations request {{ object.name }}</field>
+            <field name="use_default_to" eval="False"/>
+            <field name="auto_delete" eval="False"/>
+            <field name="body_html" type="html"><div><p>Operations request <strong t-out="object.name"/> is approaching its current SLA deadline.</p><p>Open the request in Odoo to review the required action.</p></div></field>
+        </record>
+        <record id="mail_template_request_sla_breached" model="mail.template">
+            <field name="name">Operations Request: SLA Breached</field>
+            <field name="model_id" ref="model_operations_request"/>
+            <field name="subject">SLA breached for operations request {{ object.name }}</field>
+            <field name="use_default_to" eval="False"/>
+            <field name="auto_delete" eval="False"/>
+            <field name="body_html" type="html"><div><p>Operations request <strong t-out="object.name"/> has breached its current SLA deadline.</p><p>Open the request in Odoo to review the escalation.</p></div></field>
+        </record>
+        <record id="mail_template_request_fulfilled" model="mail.template">
+            <field name="name">Operations Request: Fulfilled</field>
+            <field name="model_id" ref="model_operations_request"/>
+            <field name="subject">Operations request {{ object.name }} fulfilled</field>
+            <field name="use_default_to" eval="False"/>
+            <field name="auto_delete" eval="False"/>
+            <field name="body_html" type="html"><div><p>Operations request <strong t-out="object.name"/> has been fulfilled.</p><p>Open the request in Odoo to review the completion evidence and confirm completion if required.</p></div></field>
+        </record>
+        <record id="mail_template_request_closed" model="mail.template">
+            <field name="name">Operations Request: Closed</field>
+            <field name="model_id" ref="model_operations_request"/>
+            <field name="subject">Operations request {{ object.name }} closed</field>
+            <field name="use_default_to" eval="False"/>
+            <field name="auto_delete" eval="False"/>
+            <field name="body_html" type="html"><div><p>Operations request <strong t-out="object.name"/> has been closed.</p><p>Open the request in Odoo to review the final record.</p></div></field>
+        </record>
+    </data>
+</odoo>
