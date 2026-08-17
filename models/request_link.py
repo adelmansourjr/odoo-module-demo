@@ -105,3 +105,36 @@ class OperationsRequestLink(models.Model):
             'linked_record': '%s,%s' % (record._name, record.id),
             'notes': notes or False,
         })
+
+    @api.model
+    def create_or_link(self, request, link_type, target_model, values=None,
+                       record=None, notes=False):
+        """Link an existing record or create one with explicit downstream values.
+
+        Each optional application owns its required business fields. The hub
+        therefore accepts caller-supplied values and never invents a vendor,
+        employee, ticket category, or maintenance location.
+        """
+        allowed_models = {
+            'employee': {'hr.employee'},
+            'purchase': {'purchase.order', 'purchase.requisition'},
+            'expense': {'hr.expense'},
+            'helpdesk': {'helpdesk.ticket'},
+            'maintenance': {'maintenance.request'},
+        }
+        if target_model not in allowed_models.get(link_type, set()):
+            raise ValidationError(_('The target model is not allowed for this integration type.'))
+        if record:
+            if record._name != target_model:
+                raise ValidationError(_('The existing record model does not match the requested target model.'))
+            return self.link_existing(request, link_type, record, notes=notes)
+        if target_model not in self.env.registry.models:
+            raise UserError(_(
+                'The optional Odoo application for %s is not installed.'
+            ) % target_model)
+        if not values:
+            raise ValidationError(_(
+                'Explicit values are required when creating an optional Odoo record.'
+            ))
+        created = self.env[target_model].create(values)
+        return self.link_existing(request, link_type, created, notes=notes)

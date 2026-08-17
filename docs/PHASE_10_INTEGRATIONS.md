@@ -24,6 +24,6 @@ The resolved employee is also stored in the idempotent linked-record table.
 - Maintenance request
 - Employee context
 
-Links are explicit, validated against the integration type, company-safe through the parent request, and idempotent. A different record cannot silently replace an existing primary link. The module does not fabricate incomplete purchase, expense, helpdesk, or maintenance records; an installed downstream application can create its normal document first, after which an authorized Operations Manager or Administrator links it to the request.
+Links are explicit, validated against the integration type, company-safe through the parent request, and idempotent. A different record cannot silently replace an existing primary link. `operations.request.link.create_or_link()` supports both an existing record and explicit application-specific create values, but refuses to fabricate incomplete purchase, expense, helpdesk, or maintenance records. An authorized Operations Manager or Administrator must provide the target application’s required business data.
 
 This boundary prevents duplicate downstream transactions and keeps the core module independent of optional application schemas. Future application-specific adapters can add controlled create-or-link methods without changing the request history model.

@@ -316,6 +316,11 @@ class TestOperationsRequest(TransactionCase):
         if 'hr.employee' not in self.env.registry.models:
             self.assertFalse(request.requester_employee_ref)
             self.assertFalse(request.integration_link_ids)
+        if 'purchase.order' not in self.env.registry.models:
+            with self.assertRaises(UserError):
+                self.env['operations.request.link'].create_or_link(
+                    request, 'purchase', 'purchase.order', values={'origin': request.name},
+                )
 
     def test_request_changes_and_resubmit(self):
         request = self._create_request(self.approval_type).with_user(self.admin)
