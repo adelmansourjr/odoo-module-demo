@@ -161,6 +161,21 @@
                                 <field name="last_sla_processed_at" readonly="1"/>
                             </group>
                         </page>
+                        <page name="integrations" string="Linked Odoo Records" groups="operations_request_hub.group_request_user,operations_request_hub.group_request_auditor">
+                            <group>
+                                <field name="requester_employee_ref" readonly="1"/>
+                                <field name="requester_job_title" readonly="1"/>
+                            </group>
+                            <field name="integration_link_ids" readonly="1">
+                                <list create="0" edit="0" delete="0">
+                                    <field name="link_type"/>
+                                    <field name="linked_record"/>
+                                    <field name="target_model" optional="show"/>
+                                    <field name="target_name" optional="show"/>
+                                    <field name="notes" optional="show"/>
+                                </list>
+                            </field>
+                        </page>
                     </notebook>
                 </sheet>
                 <chatter reload_on_follower="True"/>

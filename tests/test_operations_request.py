@@ -276,6 +276,47 @@ class TestOperationsRequest(TransactionCase):
         with self.assertRaises(UserError):
             fulfillment.write({'state': 'fulfilled'})
 
+    def test_workflow_notifications_and_activities_are_idempotent(self):
+        request = self._create_request(self.approval_type).with_user(self.admin)
+        request.action_submit()
+        notifications = request.notification_ids
+        self.assertTrue(notifications.filtered(lambda notification: notification.event_type == 'submitted'))
+        self.assertTrue(notifications.filtered(lambda notification: notification.event_type == 'approval_required'))
+        approval_activities = self.env['mail.activity'].sudo().search([
+            ('res_model', '=', 'operations.request'),
+            ('res_id', '=', request.id),
+            ('summary', '=', 'Approval required'),
+        ])
+        self.assertEqual(len(approval_activities), 1)
+        notification_count = len(request.notification_ids)
+        request._notify_event('approval_required')
+        request._schedule_action_activity()
+        self.assertEqual(len(request.notification_ids), notification_count)
+        self.assertEqual(self.env['mail.activity'].sudo().search_count([
+            ('res_model', '=', 'operations.request'),
+            ('res_id', '=', request.id),
+            ('summary', '=', 'Approval required'),
+        ]), 1)
+
+    def test_request_analysis_exposes_kpis_without_duplicate_requests(self):
+        request = self._create_request(self.no_approval_type).with_user(self.admin)
+        request.action_submit()
+        report_rows = self.env['operations.request.report'].search([('request_id', '=', request.id)])
+        self.assertEqual(len(report_rows), 1)
+        self.assertEqual(report_rows.request_id, request)
+        self.assertEqual(report_rows.state, 'approved')
+        self.assertGreaterEqual(report_rows.approval_count, 1)
+        self.assertGreaterEqual(report_rows.total_cycle_hours, 0)
+
+    def test_optional_integration_rejects_wrong_target_and_keeps_install_dependency_free(self):
+        request = self._create_request(self.no_approval_type)
+        partner = self.env['res.partner'].search([], limit=1)
+        with self.assertRaises(ValidationError):
+            self.env['operations.request.link'].link_existing(request, 'employee', partner)
+        if 'hr.employee' not in self.env.registry.models:
+            self.assertFalse(request.requester_employee_ref)
+            self.assertFalse(request.integration_link_ids)
+
     def test_request_changes_and_resubmit(self):
         request = self._create_request(self.approval_type).with_user(self.admin)
         request.action_submit()

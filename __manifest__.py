@@ -1,6 +1,6 @@
 {
     'name': 'Operations Request & Approval Hub',
-    'version': '19.0.2.0.0',
+    'version': '19.0.3.0.0',
     'category': 'Operations',
     'summary': 'Structured internal requests, approvals, fulfillment, and audit trail',
     'description': 'Configurable internal request intake, approval, fulfillment, SLA visibility, and audit history.',
@@ -12,9 +12,11 @@
         'security/ir.model.access.csv',
         'data/operations_request_data.xml',
         'data/operations_request_cron.xml',
+        'data/operations_request_mail_templates.xml',
         'views/operations_request_workflow_views.xml',
         'views/operations_request_approval_views.xml',
         'views/operations_request_fulfillment_views.xml',
+        'views/operations_request_report_views.xml',
         'views/operations_request_type_views.xml',
         'views/operations_request_team_views.xml',
         'views/operations_request_views.xml',
@@ -23,6 +25,11 @@
     'demo': [
         'demo/operations_request_demo.xml',
     ],
+    'assets': {
+        'web.assets_tests': [
+            'operations_request_hub/static/tests/tours/operations_request_hub_tour.js',
+        ],
+    },
     'installable': True,
     'application': True,
 }

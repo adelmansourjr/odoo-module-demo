@@ -9,6 +9,7 @@
         <menuitem id="operations_request_menu_reports" name="Operations Views" sequence="80" groups="operations_request_hub.group_request_manager,operations_request_hub.group_request_auditor">
             <menuitem id="operations_request_menu_report_requests" name="Request Overview" action="operations_request_action" sequence="10"/>
             <menuitem id="operations_request_menu_report_fulfillment" name="Fulfillment Overview" action="operations_request_fulfillment_action" sequence="20"/>
+            <menuitem id="operations_request_menu_report_analysis" name="Request Analysis" action="operations_request_report_action" sequence="30"/>
         </menuitem>
         <menuitem id="operations_request_menu_configuration" name="Configuration" sequence="90" groups="operations_request_hub.group_request_admin">
             <menuitem id="operations_request_menu_request_types" name="Request Types" action="operations_request_type_action" sequence="10"/>

@@ -6,5 +6,7 @@ from . import request_audit
 from . import request_workflow
 from . import request_delegation
 from . import request_escalation
+from . import request_notification
+from . import request_link
 from . import request
 from . import request_security

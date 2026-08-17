@@ -1,9 +1,13 @@
 from datetime import timedelta
+import logging
 import re
 
 from odoo import api, fields, models, _
 from odoo.fields import Domain
 from odoo.exceptions import AccessError, UserError, ValidationError
+
+
+_logger = logging.getLogger(__name__)
 
 
 class OperationsRequest(models.Model):
@@ -218,6 +222,22 @@ class OperationsRequest(models.Model):
     reapproval_required = fields.Boolean(readonly=True, copy=False, tracking=True)
     reapproval_reason = fields.Text(readonly=True, copy=False, tracking=True)
     active = fields.Boolean(default=True)
+    notification_ids = fields.One2many(
+        'operations.request.notification', 'request_id',
+        string='Notification History', readonly=True, copy=False,
+    )
+    notification_count = fields.Integer(
+        compute='_compute_notification_count', string='Notification Count',
+    )
+    integration_link_ids = fields.One2many(
+        'operations.request.link', 'request_id',
+        string='Linked Odoo Records', readonly=True, copy=False,
+    )
+    requester_employee_ref = fields.Reference(
+        selection=[('hr.employee', 'Employee')],
+        string='Requester Employee', readonly=True, copy=False,
+    )
+    requester_job_title = fields.Char(string='Requester Job Title', readonly=True, copy=False)
 
     @api.model_create_multi
     def create(self, vals_list):
@@ -241,8 +261,14 @@ class OperationsRequest(models.Model):
                 vals.setdefault('fulfillment_team', request_type.fulfillment_team)
         requests = super().create(vals_list)
         for request in requests:
+            request._refresh_employee_context()
             request._create_audit_event('created', source='system')
         return requests
+
+    @api.depends('notification_ids')
+    def _compute_notification_count(self):
+        for request in self:
+            request.notification_count = len(request.notification_ids)
 
     def write(self, vals):
         """Protect workflow-owned data and force reapproval for material edits."""
@@ -256,9 +282,50 @@ class OperationsRequest(models.Model):
                     ))
 
         result = super().write(vals)
+        if {'requester_id', 'company_id'}.intersection(vals):
+            self._refresh_employee_context()
         if material_fields and not self.env.context.get('skip_material_reapproval'):
             self._handle_material_change(material_fields)
         return result
+
+    def _refresh_employee_context(self):
+        """Resolve optional HR data without requiring the HR module."""
+        if 'hr.employee' not in self.env.registry.models:
+            return False
+        Employee = self.env['hr.employee'].sudo()
+        for request in self:
+            employee = Employee.search([
+                ('user_id', '=', request.requester_id.id),
+                '|', ('company_id', '=', False), ('company_id', '=', request.company_id.id),
+            ], order='company_id desc, id', limit=1)
+            if not employee:
+                continue
+            values = {
+                'requester_employee_ref': 'hr.employee,%s' % employee.id,
+                'requester_job_title': employee.job_title or employee.job_id.name or False,
+            }
+            if not request.department and employee.department_id:
+                values['department'] = employee.department_id.name
+            if employee.parent_id and employee.parent_id.user_id:
+                values['requester_manager_id'] = employee.parent_id.user_id.id
+            if employee.department_id and employee.department_id.manager_id and employee.department_id.manager_id.user_id:
+                values['department_manager_id'] = employee.department_id.manager_id.user_id.id
+            request.sudo().with_context(
+                allow_transition_write=True, skip_material_reapproval=True,
+            ).write(values)
+            self.env['operations.request.link'].sudo().link_existing(
+                request, 'employee', employee,
+                notes=_('Resolved automatically from the requester user.'),
+            )
+        return True
+
+    def link_existing_odoo_record(self, link_type, record, notes=False):
+        self.ensure_one()
+        if not self._is_admin() and not self._is_manager():
+            raise AccessError(_('Only Operations Managers or Administrators can link downstream records.'))
+        return self.env['operations.request.link'].sudo().link_existing(
+            self, link_type, record, notes=notes,
+        )
 
     @api.onchange('request_type_id')
     def _onchange_request_type_id(self):
@@ -452,6 +519,8 @@ class OperationsRequest(models.Model):
             'sla_escalated', source='cron', reason=reason,
             event_key=event_key, new_state=self.state,
         )
+        notification_type = 'sla_breached' if ':breach:' in event_key or ':rule:' in event_key else 'sla_warning'
+        self._notify_event(notification_type, event_key='mail:%s' % event_key, recipients=recipients)
         return True
 
     def _process_sla(self, now=False):
@@ -529,6 +598,143 @@ class OperationsRequest(models.Model):
         if not self.active:
             raise UserError(_('Archived requests cannot be changed.'))
 
+    _NOTIFICATION_TEMPLATES = {
+        'submitted': 'operations_request_hub.mail_template_request_submitted',
+        'approval_required': 'operations_request_hub.mail_template_request_approval_required',
+        'approved': 'operations_request_hub.mail_template_request_approved',
+        'rejected': 'operations_request_hub.mail_template_request_rejected',
+        'changes_requested': 'operations_request_hub.mail_template_request_changes_requested',
+        'resubmitted': 'operations_request_hub.mail_template_request_resubmitted',
+        'fulfillment_assigned': 'operations_request_hub.mail_template_request_fulfillment_assigned',
+        'sla_warning': 'operations_request_hub.mail_template_request_sla_warning',
+        'sla_breached': 'operations_request_hub.mail_template_request_sla_breached',
+        'fulfilled': 'operations_request_hub.mail_template_request_fulfilled',
+        'closed': 'operations_request_hub.mail_template_request_closed',
+    }
+
+    def _notification_recipients(self, event_type):
+        self.ensure_one()
+        recipients = self.env['res.users']
+        if event_type in ('submitted', 'rejected', 'changes_requested', 'resubmitted', 'fulfilled', 'closed'):
+            recipients |= self.requester_id
+        if event_type in ('approval_required',):
+            recipients |= self.pending_approver_ids or self.approver_id
+        elif event_type in ('approved', 'fulfillment_assigned'):
+            recipients |= self.fulfillment_owner_id or self.request_type_id.owner_id
+        elif event_type in ('sla_warning', 'sla_breached'):
+            recipients |= self._sla_recipients()
+        return recipients.filtered(lambda user: user.active and not user.share)
+
+    def _notify_event(self, event_type, event_key=None, recipients=None):
+        """Queue one safe, idempotent notification for this request event.
+
+        Email rendering/delivery is isolated in a savepoint. A mail server
+        problem therefore records a failed notification without rolling back
+        the already-valid workflow transaction.
+        """
+        self.ensure_one()
+        request = self.sudo()
+        template_xmlid = self._NOTIFICATION_TEMPLATES.get(event_type)
+        if not template_xmlid:
+            return False
+        recipients = (recipients or request._notification_recipients(event_type)).filtered(
+            lambda user: user.active and not user.share and user.partner_id
+        )
+        if not recipients:
+            return False
+        event_key = event_key or 'notification:%s:%s:%s:%s' % (
+            request.id, request.request_version, event_type, request.current_approval_sequence or 0,
+        )
+        Notification = self.env['operations.request.notification'].sudo()
+        existing = Notification.search([('event_key', '=', event_key)], limit=1)
+        if existing and existing.state == 'sent':
+            return False
+        if existing:
+            notification = existing
+            notification.write({'recipient_ids': [(6, 0, recipients.ids)], 'state': 'pending', 'error_message': False})
+        else:
+            notification = Notification.create({
+                'request_id': request.id,
+                'event_key': event_key,
+                'event_type': event_type,
+                'template_xmlid': template_xmlid,
+                'recipient_ids': [(6, 0, recipients.ids)],
+            })
+        try:
+            with self.env.cr.savepoint():
+                template = self.env.ref(template_xmlid, raise_if_not_found=False)
+                if not template:
+                    raise UserError(_('Notification template %s is not installed.') % template_xmlid)
+                template.sudo().send_mail(
+                    request.id,
+                    force_send=False,
+                    raise_exception=True,
+                    email_values={'recipient_ids': [(6, 0, recipients.mapped('partner_id').ids)]},
+                )
+            notification.write({
+                'state': 'sent',
+                'attempted_at': fields.Datetime.now(),
+                'sent_at': fields.Datetime.now(),
+                'error_message': False,
+            })
+            return True
+        except Exception as error:  # notification failures must not block workflow actions
+            _logger.exception('Operations request notification failed for %s (%s)', self.display_name, event_type)
+            notification.write({
+                'state': 'failed',
+                'attempted_at': fields.Datetime.now(),
+                'error_message': str(error),
+            })
+            return False
+
+    def _clear_action_activities(self):
+        self.ensure_one()
+        self.env['mail.activity'].sudo().search([
+            ('res_model', '=', self._name),
+            ('res_id', '=', self.id),
+            ('summary', 'in', [
+                'Approval required', 'Clarification required',
+                'Fulfillment required', 'Requester confirmation required',
+            ]),
+        ]).unlink()
+
+    def _schedule_action_activity(self):
+        self.ensure_one()
+        request = self.sudo()
+        request._clear_action_activities()
+        if request.state == 'pending_approval':
+            users = request.pending_approver_ids or request.approver_id
+            summary = _('Approval required')
+            note = _('Review the request and approve, reject, or request changes.')
+        elif request.state == 'changes_requested':
+            users = request.requester_id
+            summary = _('Clarification required')
+            note = _('Update the request using the reviewer feedback and resubmit it.')
+        elif request.state == 'approved':
+            users = request.fulfillment_owner_id or request.request_type_id.owner_id
+            summary = _('Fulfillment required')
+            note = _('Start and complete the approved operational work.')
+        elif request.state == 'fulfilled':
+            users = request.requester_id
+            summary = _('Requester confirmation required')
+            note = _('Review the completed work and close the request.')
+        else:
+            return False
+        users = users.filtered(lambda user: user.active and not user.share)
+        for user in users:
+            if not request.env['mail.activity'].sudo().search_count([
+                ('res_model', '=', request._name), ('res_id', '=', request.id),
+                ('user_id', '=', user.id), ('summary', '=', summary),
+            ]):
+                request.activity_schedule(
+                    act_type_xmlid='mail.mail_activity_data_todo',
+                    date_deadline=fields.Date.context_today(self),
+                    summary=summary,
+                    note=note,
+                    user_id=user.id,
+                )
+        return True
+
     def _post_transition(self, message):
         # Transition authorization is explicit in each action. Chatter
         # creation is performed with elevated technical rights so a valid
@@ -580,6 +786,12 @@ class OperationsRequest(models.Model):
         )
         if message:
             self._post_transition(message)
+        self._schedule_action_activity()
+        self._notify_event(event_type)
+        if new_state == 'pending_approval':
+            self._notify_event('approval_required')
+        elif new_state == 'approved':
+            self._notify_event('fulfillment_assigned')
         return True
 
     def _handle_material_change(self, material_fields):
